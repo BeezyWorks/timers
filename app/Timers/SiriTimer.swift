@@ -59,7 +59,6 @@ struct CreateTimerIntent {
 @available(iOS 27.0, *)
 extension TimerStore {
   fileprivate func startFromSiri(label: String, seconds: Double) async throws -> TimerEntity {
-    guard Account.shared.token != nil else { throw Problem(message: "Open Timers and sign in first.") }
     var id: String?
     await fromLockScreen { id = $0.start(label: label, seconds: seconds) }
     guard let id, let timer = timer(id) else {

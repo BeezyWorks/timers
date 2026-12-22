@@ -33,6 +33,7 @@ final class Account {
     Keychain.token = token
     self.token = token
     keep(me)
+    TimerStore.shared.signedIn()
     await saveDevice()
   }
 
@@ -102,11 +103,12 @@ final class Account {
     me = nil
     defaults.removeObject(forKey: "me")
     UserDefaults(suiteName: AlarmBook.group)?.removeObject(forKey: "user")
-    TimerStore.shared.forget()
+    TimerStore.shared.signedOut()
   }
 
   #if DEBUG
     func loadDemo() {
+      if ProcessInfo.processInfo.arguments.contains("-signedout") { return me = nil }
       me = Me(
         user: .init(id: "me", name: "Ari"),
         household: .init(id: "h", members: [.init(id: "me", name: "Ari"), .init(id: "dina", name: "Dina"), .init(id: "noa", name: "Noa")]),

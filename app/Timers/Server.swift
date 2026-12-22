@@ -64,7 +64,7 @@ enum Server {
   private struct Failure: Decodable { var message: String }
 
   static func call<T: Decodable & Sendable>(
-    _ method: String, _ path: String, token: String, body: (any Encodable & Sendable)? = nil, device: String? = nil
+    _ method: String, _ path: String, token: String?, body: (any Encodable & Sendable)? = nil, device: String? = nil
   ) async throws -> T {
     let (data, response) = try await send(method, timers.appending(path: "v1/\(path)"), token: token, body: body, device: device)
     guard response.statusCode == 200 else {

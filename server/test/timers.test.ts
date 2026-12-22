@@ -176,6 +176,14 @@ it('refuses anything that would ring on Shabbos, however it is asked', async () 
   }
 })
 
+it('works out Shabbos for someone who is not signed in', async () => {
+  const ask = (body: object) => SELF.fetch('https://timers.test/v1/quiet', { method: 'POST', body: JSON.stringify(body) })
+  const { home, quiet } = (await (await ask({ latitude: 41.8781, longitude: -87.6298, oneDayYomTov: false })).json()) as any
+  expect(home.latitude).toBe(41.88)
+  expect(quiet.length).toBeGreaterThan(4)
+  expect((await ask({ latitude: 'x' })).status).toBe(400)
+})
+
 it('finds development phones and forgets dead ones', async () => {
   await call('ari', 'PUT', `/devices/${device.a1}`, { name: 'a1', platform: 'ios', pushToken: 'dev1' })
   await call('ari', 'PUT', `/devices/${device.a2}`, { name: 'a2', platform: 'ios', pushToken: 'dead1' })

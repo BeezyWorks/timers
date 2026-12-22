@@ -21,13 +21,11 @@ struct TimersApp: App {
 
   var body: some Scene {
     WindowGroup {
-      Group {
-        if account.me == nil { SignInView() } else { TimersView() }
-      }
+      TimersView()
       .environment(account)
       .environment(store)
       .task(id: [phase == .active, account.token != nil]) {
-        if phase == .active, account.token != nil { await store.keepFresh() }
+        if phase == .active { await store.keepFresh() }
       }
       .tint(.orange)
       .onOpenURL { account.open($0) }

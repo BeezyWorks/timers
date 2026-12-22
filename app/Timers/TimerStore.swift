@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// The timers, and everything a person can do to them. Changes show and set alarms at once, then go to the server in order;
-/// with no signal they wait here.
+/// with no signal they wait here. Signed out, everything stays on this phone and there is no server.
 @MainActor @Observable
 final class TimerStore {
   static let shared = TimerStore()
@@ -56,7 +56,8 @@ final class TimerStore {
   /// Nil if the household hasn't said where it lives, but also before `hasLoaded`.
   var home: Home? { snapshot.home }
   /// The server has answered at least once, now or on an earlier day.
-  var hasLoaded: Bool { snapshot.now > 0 }
+  var hasLoaded: Bool { !isSignedIn || snapshot.now > 0 }
+  var isSignedIn: Bool { Account.shared.token != nil }
   /// Running, paused or ringing for me.
   var mine: [HouseTimer] { timers.filter(\.rings) }
   /// Other people's, which I can see but don't ring here. A finished one is of no interest.
@@ -134,6 +135,7 @@ final class TimerStore {
   func setVibrateOnly(_ on: Bool) {
     vibrateOnly = on
     AlarmBook.vibrateOnly = on
+    guard isSignedIn else { return matchAlone() }
     let (wishes, seq) = (timers.map(wish), snapshot.seq)
     match { await AlarmBook.match(wishes, seq: seq) }
   }
@@ -147,7 +149,7 @@ final class TimerStore {
 
   func setHome(_ home: Home) async throws {
     if demo { return snapshot.home = home }
-    guard let token = Account.shared.token else { return }
+    guard let token = Account.shared.token else { return try await loadQuiet(home) }
     take(try await Server.call("PUT", "household/home", token: token, body: home))
   }
 
@@ -179,7 +181,8 @@ final class TimerStore {
   }
 
   func refresh() async {
-    guard !demo, let token = Account.shared.token else { return }
+    guard !demo else { return }
+    guard let token = Account.shared.token else { return await refreshAlone() }
     send()
     await sending?.value
     guard waiting.isEmpty else { return }
@@ -193,12 +196,80 @@ final class TimerStore {
     await matching?.value
   }
 
-  /// After signing out. Nothing should ring here any more.
-  func forget() {
+  /// Timers and presets made before signing in go to the account.
+  func signedIn() {
+    guard !demo, let token = Account.shared.token else { return }
+    let (local, mine) = (snapshot, settings)
+    let hadChanges = settingsWaiting
+    snapshot = Snapshot(quiet: local.quiet)
+    settingsWaiting = false
+    waiting = local.timers.filter { !$0.isOver() }.flatMap { t -> [Op] in
+      let ends = t.endsAt ?? Date.now.addingTimeInterval(t.remaining()).ms
+      // The server ignores a start it has seen before, so signing in again is safe.
+      let start = Op(op: "start", id: t.id, label: t.label, total: t.total, endsAt: ends, shared: false)
+      return t.isPaused ? [start, Op(op: "time", id: t.id, total: t.total, left: t.left)] : [start]
+    }
+    rebuild()
+    keep()
+    Task {
+      struct Answer: Decodable, Sendable { var settings: Settings? }
+      if let answer: Answer = try? await Server.call("GET", "settings", token: token), !settingsWaiting {
+        if var theirs = answer.settings {
+          if hadChanges {
+            theirs.presets += mine.presets.filter { p in !theirs.presets.contains { $0.label == p.label && $0.total == p.total } }
+          }
+          save(theirs)
+        } else { save(mine) }
+      }
+      await refresh()
+      if snapshot.now > 0, snapshot.home == nil, let home = local.home { try? await setHome(home) }
+    }
+  }
+
+  /// After signing out, or when the sign-in ran out. What rings here keeps ringing, as timers of this phone alone: losing
+  /// a sign-in must never mean a missed alarm.
+  func signedOut() {
+    guard !demo else { return }
     sending?.cancel()
-    (snapshot, waiting, settings, settingsWaiting, timers) = (Snapshot(), [], Settings(), false, [])
-    try? FileManager.default.removeItem(at: Self.file)
-    Task { await AlarmBook.clear() }
+    let kept = timers.filter(\.rings).map { t in
+      var t = t
+      (t.owner, t.shared, t.people) = ("", false, [.init(id: "", dismissed: false, phones: [])])
+      return t
+    }
+    settings.sharedByDefault = false
+    (snapshot, waiting, settingsWaiting) = (Snapshot(timers: kept, home: snapshot.home, quiet: snapshot.quiet), [], false)
+    rebuild()
+    keep()
+    matchAlone()
+  }
+
+  // MARK: Signed out
+
+  /// Drops rings nobody answered for an hour, as the server does, and keeps the Shabbos times from running out.
+  private func refreshAlone() async {
+    let old = Date.now.ms - 3_600_000
+    if snapshot.timers.contains(where: { ($0.endsAt ?? .infinity) < old }) {
+      snapshot.timers.removeAll { ($0.endsAt ?? .infinity) < old }
+      rebuild()
+      keep()
+      matchAlone()
+    }
+    // The server sends 45 days of them.
+    if let home, (snapshot.quiet.last?.end ?? 0) < Date.now.ms + 20 * 86_400_000 { try? await loadQuiet(home) }
+  }
+
+  /// Working out the times needs a place but not a person.
+  private func loadQuiet(_ home: Home) async throws {
+    struct Answer: Decodable, Sendable { var home: Home; var quiet: [Quiet] }
+    let answer: Answer = try await Server.call("POST", "quiet", token: nil, body: home)
+    guard !isSignedIn else { return }
+    (snapshot.home, snapshot.quiet) = (answer.home, answer.quiet)
+    keep()
+  }
+
+  private func matchAlone() {
+    let wishes = timers.map(wish)
+    match { await AlarmBook.match(wishes, seq: nil) }
   }
 
   // MARK: Inside
@@ -216,7 +287,7 @@ final class TimerStore {
   }
 
   private func change(_ op: Op) {
-    waiting.append(op)
+    if isSignedIn || demo { waiting.append(op) } else { Self.apply(op, to: &snapshot.timers, me: myID) }
     rebuild()
     // This phone first: the alarm must not wait for the network.
     if let wish = timer(op.id).map(wish) { match { _ = try? await AlarmBook.apply(wish, seq: nil) } }
@@ -344,6 +415,13 @@ final class TimerStore {
         t("Dough", 90, left: 62, paused: true, shared: true),
         t("Video games", 20, left: 8.7, owner: "dina", shared: true, rings: false, with: [dina]),
       ])
+      if ProcessInfo.processInfo.arguments.contains("-signedout") {
+        snapshot.timers = snapshot.timers.filter(\.rings).map { t in
+          var t = t
+          (t.owner, t.shared, t.source, t.people) = ("", false, nil, [.init(id: "", dismissed: false, phones: [])])
+          return t
+        }
+      }
       if ProcessInfo.processInfo.arguments.contains("-empty") { snapshot.timers = [] }
       rebuild()
     }

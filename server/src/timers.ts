@@ -28,13 +28,24 @@ export async function act(env: Env, user: User, device: string | null, body: unk
   return list(env, user)
 }
 
-export async function setHome(env: Env, user: User, body: Record<string, unknown>) {
+function parseHome(body: Record<string, unknown>): Home {
   const [latitude, longitude] = [Number(body.latitude), Number(body.longitude)]
   if (typeof body.latitude !== 'number' || typeof body.longitude !== 'number' || !(Math.abs(latitude) <= 66) || !(Math.abs(longitude) <= 180))
     throw new HttpError(400, 'bad_place', 'That location could not be used.')
   const round = (n: number) => Math.round(n * 100) / 100
+  return { latitude: round(latitude), longitude: round(longitude), oneDayYomTov: body.oneDayYomTov === true }
+}
+
+/** For a phone that isn't signed in. Nothing is kept. */
+export function quietFor(body: Record<string, unknown>) {
+  const home = parseHome(body)
+  return { home, quiet: quietTimes(home, Date.now()) }
+}
+
+export async function setHome(env: Env, user: User, body: Record<string, unknown>) {
+  const home = parseHome(body)
   await env.DB.prepare('UPDATE households SET latitude = ?, longitude = ?, one_day_yom_tov = ? WHERE id = ?')
-    .bind(round(latitude), round(longitude), body.oneDayYomTov ? 1 : 0, await householdOf(env, user)).run()
+    .bind(home.latitude, home.longitude, home.oneDayYomTov ? 1 : 0, await householdOf(env, user)).run()
   return list(env, user)
 }
 

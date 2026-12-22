@@ -47,22 +47,16 @@ enum AlarmBook {
     try await locked { book in try await apply(wish, seq: seq, to: &book) }
   }
 
-  /// Makes this phone's alarms match everything the app knows as of server change `seq`.
-  static func match(_ wishes: [AlarmWish], seq: Int) async {
+  /// Makes this phone's alarms match everything the app knows as of server change `seq`, or for certain if nil.
+  static func match(_ wishes: [AlarmWish], seq: Int?) async {
     try? await locked { book in
       for wish in wishes { _ = try? await apply(wish, seq: seq, to: &book) }
       let wanted = Set(wishes.map(\.id))
       for alarm in (try? AlarmManager.shared.alarms) ?? [] where !wanted.contains(alarm.id.uuidString) {
         // Unless a push has told this phone about it since.
-        if (book[alarm.id.uuidString]?.seq ?? 0) <= seq { remove(alarm) }
+        if let seq, let known = book[alarm.id.uuidString]?.seq, known > seq { continue }
+        remove(alarm)
       }
-    }
-  }
-
-  static func clear() async {
-    try? await locked { book in
-      for alarm in (try? AlarmManager.shared.alarms) ?? [] { remove(alarm) }
-      book = [:]
     }
   }
 
