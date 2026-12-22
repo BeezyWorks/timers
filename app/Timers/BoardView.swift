@@ -55,7 +55,6 @@ struct BoardView: View {
           }
         }
       }
-      TownPrompt { open(.home) }.frame(maxWidth: 620)
     }
     .frame(maxWidth: .infinity)
   }

@@ -66,7 +66,6 @@ struct HouseholdView: View {
   @ViewBuilder private var timers: some View {
     Section("Timers") {
       NavigationLink { PresetsView() } label: { LabeledContent("Presets", value: "\(store.settings.presets.count)") }
-      NavigationLink { HomeView() } label: { LabeledContent("Shabbos and Yom Tov", value: store.home == nil ? "Not set" : "On") }
       if !store.others.isEmpty {
         Toggle("Show new timers to the household", isOn: Binding { store.settings.sharedByDefault } set: { on in
           var settings = store.settings

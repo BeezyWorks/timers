@@ -4,7 +4,7 @@ import UIKit
 /// The main screen: what's ringing, what's running, and one-tap starts. A list on iPhone, big rings on iPad.
 struct TimersView: View {
   enum Sheet: Identifiable, Hashable {
-    case new, household, presets, home, manage(String)
+    case new, household, presets, manage(String)
     var id: Self { self }
   }
 
@@ -89,7 +89,6 @@ struct TimersView: View {
     case .new: NewTimerView()
     case .household: HouseholdView()
     case .presets: Closable { PresetsView() }
-    case .home: Closable { HomeView() }
     case .manage(let id): ManageView(id: id) { selected = nil }.showsProblems(store)
     }
   }
@@ -108,7 +107,6 @@ struct TimersView: View {
       .listRowSeparator(.hidden, edges: .top).listRowSeparator(.visible, edges: .bottom)
       .listRowInsets(.init(top: 3, leading: 16, bottom: 7, trailing: 16))
       .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-      TownPrompt { sheet = .home }.listRowSeparator(.hidden).listRowInsets(.init(top: 14, leading: 16, bottom: 14, trailing: 16))
       if !strip {
         StartPad(shape: .pad) { sheet = .presets }.frame(maxWidth: .infinity).padding(.vertical, 16).listRowSeparator(.hidden)
       }
@@ -119,7 +117,7 @@ struct TimersView: View {
   }
 
   #if DEBUG
-    /// `-show new`, `household`, `presets`, `home` or `manage` opens that screen at launch.
+    /// `-show new`, `household`, `presets` or `manage` opens that screen at launch.
     /// `-crowd 1` adds many timers with long names, some of them ringing.
     private func openForScreenshot() {
       if UserDefaults.standard.bool(forKey: "crowd") {
@@ -131,7 +129,6 @@ struct TimersView: View {
       case "new": sheet = .new
       case "household": sheet = .household
       case "presets": sheet = .presets
-      case "home": sheet = .home
       case "manage": selected = (store.mine.first { !store.company($0).isEmpty } ?? store.mine.first)?.id
       default: break
       }
@@ -164,18 +161,6 @@ struct Notices: View {
   }
 }
 
-/// Asks once where home is, after the timers.
-struct TownPrompt: View {
-  @Environment(TimerStore.self) private var store
-  @AppStorage("skippedHome") private var skipped = false
-  var act: () -> Void
-  var body: some View {
-    if store.hasLoaded, store.home == nil, !skipped {
-      Notice(symbol: "moon.stars.fill", text: "Set your town so nothing rings on Shabbos.", action: "Set town", act: act) { skipped = true }
-    }
-  }
-}
-
 /// The starts, on solid ground under the list.
 struct StartStrip: View {
   var edit: () -> Void
@@ -193,7 +178,6 @@ private struct Notice: View {
   var text: String
   var action: String?
   var act: () -> Void = {}
-  var skip: (() -> Void)?
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
@@ -205,10 +189,6 @@ private struct Notice: View {
         }
       }
       Spacer(minLength: 0)
-      if let skip {
-        Button("Not now", systemImage: "xmark", action: skip).labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.secondary)
-          .frame(width: 44, height: 44).padding(.top, -12).padding(.trailing, -10)
-      }
     }
     .font(.subheadline)
     .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, action == nil ? 14 : 2)
