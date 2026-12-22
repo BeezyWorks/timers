@@ -64,12 +64,27 @@ it('hands a timer over: loud for them, and both ring', async () => {
   const sent = await pushes(2)
   expect(brief(sent)).toEqual(['a2 on', 'd1 handed!'])
   expect(sent[1].body).toBe('From Ari: 10 min left')
+  expect(sent.map((p) => p.timer.others)).toEqual([true, true])
   expect((await list('dina'))[0].rings).toBe(true)
   // Her phone reports the alarm is set, and Ari can see that.
   const res = await SELF.fetch(`https://timers.test/v1/receipts/${sent[1].timer.receipt}`, { method: 'POST' })
   expect(res.status).toBe(204)
   const dina = (await list('ari'))[0].people.find((p: any) => p.id === 'dina')
   expect(dina.phones).toEqual([{ name: 'd1', isSet: true }])
+})
+
+it('tells my devices when a running timer gains or loses someone, so Stop all comes and goes', async () => {
+  const t = start()
+  await op('ari', t, device.a1)
+  expect((await pushes(1))[0].timer.others).toBe(false)
+  await op('ari', { op: 'push', id: t.id, person: 'dina' }, device.a1)
+  let sent = await pushes(2)
+  expect(brief(sent)).toEqual(['a2 on', 'd1 handed!'])
+  expect(sent[0].timer.others).toBe(true)
+  await op('dina', { op: 'ring', id: t.id, on: false }, device.d1)
+  sent = await pushes(2)
+  expect(brief(sent)).toEqual(['a1 on', 'a2 on'])
+  expect(sent[0].timer.others).toBe(false)
 })
 
 it('dismisses for all my devices but nobody else’s', async () => {

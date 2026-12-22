@@ -129,6 +129,15 @@ final class TimerStore {
   /// Whether it rings on my devices.
   func setRings(_ id: String, _ on: Bool) { change(Op(op: "ring", id: id, on: on)) }
 
+  /// This phone and its watch vibrate without a sound. Set per phone, not per person.
+  private(set) var vibrateOnly = AlarmBook.vibrateOnly
+  func setVibrateOnly(_ on: Bool) {
+    vibrateOnly = on
+    AlarmBook.vibrateOnly = on
+    let (wishes, seq) = (timers.map(wish), snapshot.seq)
+    match { await AlarmBook.match(wishes, seq: seq) }
+  }
+
   func save(_ settings: Settings) {
     self.settings = settings
     settingsWaiting = true
@@ -194,6 +203,12 @@ final class TimerStore {
 
   // MARK: Inside
 
+  private func wish(_ t: HouseTimer) -> AlarmWish {
+    .init(
+      id: t.id, label: t.label, total: t.total, endsAt: t.endsAt, on: t.rings,
+      others: t.people.contains { $0.id != myID && !$0.dismissed })
+  }
+
   private func allowed(_ ends: Date) -> Bool {
     let quiet = snapshot.quiet.contains { ends.ms >= $0.start && ends.ms < $0.end }
     if quiet { problem = "That would ring on Shabbos or Yom Tov." }
@@ -204,7 +219,7 @@ final class TimerStore {
     waiting.append(op)
     rebuild()
     // This phone first: the alarm must not wait for the network.
-    if let t = timer(op.id) { match { _ = try? await AlarmBook.apply(t.wish, seq: nil) } }
+    if let wish = timer(op.id).map(wish) { match { _ = try? await AlarmBook.apply(wish, seq: nil) } }
     else { match { _ = try? await AlarmBook.apply(.init(id: op.id, label: "", total: 0, endsAt: nil, on: false), seq: nil) } }
     keep()
     send()
@@ -227,7 +242,7 @@ final class TimerStore {
     snapshot = fresh
     rebuild()
     keep()
-    let (wishes, seq) = (timers.map(\.wish), fresh.seq)
+    let (wishes, seq) = (timers.map(wish), fresh.seq)
     match { await AlarmBook.match(wishes, seq: seq) }
   }
 
@@ -253,7 +268,7 @@ final class TimerStore {
           problem = refusal.message
           rebuild()
           keep()
-          let (wishes, seq) = (timers.map(\.wish), snapshot.seq)
+          let (wishes, seq) = (timers.map(wish), snapshot.seq)
           match { await AlarmBook.match(wishes, seq: seq) }
         } catch {
           isOffline = true
@@ -333,8 +348,4 @@ final class TimerStore {
       rebuild()
     }
   #endif
-}
-
-extension HouseTimer {
-  var wish: AlarmWish { .init(id: id, label: label, total: total, endsAt: endsAt, on: rings) }
 }

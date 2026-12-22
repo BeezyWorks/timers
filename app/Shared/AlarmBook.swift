@@ -15,6 +15,8 @@ struct AlarmWish: Equatable, Sendable {
   var endsAt: Double?
   /// False when it shouldn't ring here: cancelled, dismissed, or not mine.
   var on: Bool
+  /// It rings for someone else too, so the second button is Stop all.
+  var others = false
 }
 
 /// The only thing that touches AlarmKit. The app and the push extension both use it, at the same time, so every change
@@ -22,7 +24,22 @@ struct AlarmWish: Equatable, Sendable {
 enum AlarmBook {
   static let group = "group.com.beezyworks.timers"
 
-  private struct Entry: Codable { var endsAt: Double?; var label: String; var seq: Int; var touched: Date }
+  private struct Entry: Codable {
+    var endsAt: Double?
+    var label: String
+    var seq: Int
+    var touched: Date
+    var others: Bool?
+    var quiet: Bool?
+  }
+
+  /// This phone, and the watch paired with it, vibrate without a sound.
+  static var vibrateOnly: Bool {
+    get { UserDefaults(suiteName: group)?.bool(forKey: "vibrateOnly") ?? false }
+    set { UserDefaults(suiteName: group)?.set(newValue, forKey: "vibrateOnly") }
+  }
+  /// Five seconds of nothing. An alarm always plays something, so this is how to have it only vibrate.
+  static let silence = "silence.caf"
 
   /// `seq` is the server's change number, or nil for something done on this phone just now.
   @discardableResult
@@ -72,7 +89,9 @@ enum AlarmBook {
     if let seq, let old, seq < old.seq { return false }
     guard let uuid = UUID(uuidString: wish.id) else { return false }
     let current = alarm(wish.id)
-    book[wish.id] = Entry(endsAt: wish.endsAt, label: wish.label, seq: seq ?? old?.seq ?? 0, touched: .now)
+    let quiet = vibrateOnly
+    book[wish.id] = Entry(
+      endsAt: wish.endsAt, label: wish.label, seq: seq ?? old?.seq ?? 0, touched: .now, others: wish.others, quiet: quiet)
 
     guard wish.on else {
       if let current { remove(current) }
@@ -84,12 +103,13 @@ enum AlarmBook {
       else if let current, current.state != .paused { remove(current) }
       return true
     }
-    if let current, current.state != .paused, let was = old?.endsAt, abs(was - endsAt) < 500, old?.label == wish.label { return true }
+    let same = old?.label == wish.label && old?.others == wish.others && old?.quiet == quiet
+    if let current, current.state != .paused, let was = old?.endsAt, abs(was - endsAt) < 500, same { return true }
     let left = (endsAt - Date.now.ms) / 1000
     // Already over: leave a ringing alarm alone, and don't start one late.
     guard left > 0.5 else { return current?.state == .alerting }
     if let current { remove(current) }
-    do { try await schedule(uuid, wish, left: left) } catch {
+    do { try await schedule(uuid, wish, left: left, quiet: quiet) } catch {
       // So the next try doesn't think it is already set.
       book[wish.id]?.endsAt = nil
       throw error
@@ -97,27 +117,33 @@ enum AlarmBook {
     return true
   }
 
-  private static func schedule(_ id: UUID, _ wish: AlarmWish, left: TimeInterval) async throws {
+  private static func schedule(_ id: UUID, _ wish: AlarmWish, left: TimeInterval, quiet: Bool) async throws {
     let title: LocalizedStringResource = "\(wish.label.isEmpty ? "Timer" : wish.label)"
     let attributes = AlarmAttributes(
       presentation: AlarmPresentation(
         alert: .init(
-          title: title, secondaryButton: .init(text: "+1 min", textColor: .white, systemImageName: "plus"),
+          title: title, secondaryButton: wish.others
+            ? .init(text: "Stop all", textColor: .white, systemImageName: "stop.fill")
+            : .init(text: "+1 min", textColor: .white, systemImageName: "plus"),
           secondaryButtonBehavior: .custom),
         countdown: .init(title: title, pauseButton: .init(text: "Pause", textColor: .orange, systemImageName: "pause.fill")),
         paused: .init(title: title, resumeButton: .init(text: "Resume", textColor: .orange, systemImageName: "play.fill"))),
       metadata: TimerMeta(label: wish.label, total: wish.total),
       tintColor: .orange)
-    let (stop, more) = (DismissTimer(id: wish.id), AddMinute(id: wish.id))
+    let stop = DismissTimer(id: wish.id)
+    let second: any LiveActivityIntent = wish.others ? StopForAll(id: wish.id) : AddMinute(id: wish.id)
+    let sound: AlertConfiguration.AlertSound = quiet ? .named(silence) : .default
     do {
       _ = try await AlarmManager.shared.schedule(
-        id: id, configuration: .timer(duration: left, attributes: attributes, stopIntent: stop, secondaryIntent: more))
+        id: id, configuration: .timer(
+          duration: left, attributes: attributes, stopIntent: stop, secondaryIntent: second, sound: sound))
     } catch {
       // Live countdowns are limited. A plain alarm still rings.
       _ = try await AlarmManager.shared.schedule(
         id: id,
         configuration: .alarm(
-          schedule: .fixed(.now.addingTimeInterval(left)), attributes: attributes, stopIntent: stop, secondaryIntent: more))
+          schedule: .fixed(.now.addingTimeInterval(left)), attributes: attributes, stopIntent: stop, secondaryIntent: second,
+          sound: sound))
     }
   }
 

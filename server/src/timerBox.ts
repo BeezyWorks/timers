@@ -156,7 +156,8 @@ export class TimerBox extends DurableObject<Env> {
         // Reading the household let other requests in, so the timer may have ended.
         if (!this.timer(t.id)) return { ok: true }
         this.sql.exec('INSERT INTO ears (timerId, userId) VALUES (?,?) ON CONFLICT DO UPDATE SET dismissed = 0', t.id, op.person)
-        await this.changed(t.id, user, fromDevice, people, [op.person])
+        // Everyone, since the others' alarms now need a Stop all button.
+        await this.changed(t.id, user, fromDevice, people)
         return { ok: true }
       }
       case 'ring':
@@ -166,7 +167,7 @@ export class TimerBox extends DurableObject<Env> {
           // A private timer that rings for nobody would be invisible to everyone.
           if (!t.shared && !this.ears(t.id).length) return this.end(t, user, fromDevice, [user.id])
         }
-        await this.changed(t.id, user, fromDevice, [], [user.id])
+        await this.changed(t.id, user, fromDevice, [], [...new Set([user.id, ...this.ears(t.id).map((e) => e.userId)])])
         return { ok: true }
       case 'dismiss':
         // It must be this ring: someone may have added time since.
@@ -268,6 +269,7 @@ export class TimerBox extends DurableObject<Env> {
     if (!people.length) return
     // Taken before any waiting, so a slow push still carries the number of the change it is about.
     const seq = this.seq()
+    const ringing = this.ears(t.id).filter((e) => !e.dismissed)
     const { results } = await this.env.DB.prepare(
       `SELECT id, user_id AS userId, name, push_token AS token FROM devices
        WHERE push_token IS NOT NULL AND user_id IN (${people.map(() => '?').join(',')})`,
@@ -289,7 +291,8 @@ export class TimerBox extends DurableObject<Env> {
           'thread-id': 'timers',
           ...(loud ? { sound: 'default', 'interruption-level': 'time-sensitive' } : { 'interruption-level': 'passive' }),
         },
-        timer: { id: t.id, label: t.label, kind, endsAt: t.endsAt, left: t.left, total: t.total, seq, receipt, user: d.userId },
+        timer: { id: t.id, label: t.label, kind, endsAt: t.endsAt, left: t.left, total: t.total, seq, receipt, user: d.userId,
+          others: ringing.some((e) => e.userId !== d.userId) },
       }, {
         collapse: t.id,
         // A late "set" is no use after the ring; a late "stop" still is, for as long as something could be ringing.

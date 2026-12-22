@@ -17,6 +17,20 @@ struct DismissTimer: LiveActivityIntent {
   }
 }
 
+struct StopForAll: LiveActivityIntent {
+  static let title: LocalizedStringResource = "Stop timer for everyone"
+  static let isDiscoverable = false
+  @Parameter(title: "Timer") var id: String
+  init() {}
+  init(id: String) { self.id = id }
+  func perform() async throws -> some IntentResult {
+    #if APP
+      await TimerStore.shared.fromLockScreen { $0.cancel(id) }
+    #endif
+    return .result()
+  }
+}
+
 struct AddMinute: LiveActivityIntent {
   static let title: LocalizedStringResource = "Add a minute"
   static let isDiscoverable = false

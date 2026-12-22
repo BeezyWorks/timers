@@ -18,7 +18,7 @@ struct PushedTimer: Sendable {
     receipt = t["receipt"] as? String
     wish = AlarmWish(
       id: id, label: t["label"] as? String ?? "", total: t["total"] as? Double ?? 0, endsAt: t["endsAt"] as? Double,
-      on: kind != "off")
+      on: kind != "off", others: t["others"] as? Bool ?? false)
   }
 
   /// Whether the push is for whoever is signed in here. After a sign-out, one may still be on its way.

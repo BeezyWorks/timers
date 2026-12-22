@@ -22,6 +22,8 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         content?.sound = nil
         content?.interruptionLevel = .passive
       }
+      // Silence instead of nothing: a notification with no sound doesn't vibrate.
+      else if AlarmBook.vibrateOnly, content?.sound != nil { content?.sound = .init(named: .init(AlarmBook.silence)) }
       finish()
     }
   }
