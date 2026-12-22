@@ -1,23 +1,27 @@
 # Timers
 
-Shared, named timers for one household.
+Shared, named timers for one household. They ring as real alarms on iPhone and iPad, through silent and Focus.
 
-- `server/`: the Worker at `timers.baderech.app` (D1). Baderech sign-in, households, invites, devices. Timers come next.
-  `pnpm test`, then `pnpm deploy:prod`.
-- `app/`: the iPhone app, native SwiftUI. `gen.py` writes the Xcode project.
+- `server/`: the Worker at `timers.baderech.app`. People, households and devices are in D1; each household's timers are
+  in one Durable Object, which also sends the pushes. `pnpm test`, then `pnpm deploy:prod`.
+- `app/`: the native SwiftUI app. `gen.py` writes the Xcode project. Launch with `-demo` for made-up timers.
+- `web/`: the portal. A browser is never a device, so nothing rings there.
 
-Sign-in needs the accounts Worker to list `baderechtimers://`, `https://timers.baderech.app` and
-`com.beezyworks.timers`. That change is on the `timers-app` branch of BeezyWorksAccounts, based on `origin/main`.
+How a timer stays right everywhere: a phone sets its own alarm first and tells the server after, so it works with no
+signal. The server pushes the change to the other phones, where `PushService` sets the alarm even if the app is closed.
+Every change has a number, and each phone ignores news older than what it has (`app/Shared/AlarmBook.swift`). At the end
+time the server also pushes "time's up", in case an alarm is late.
 
-Still to come: timers, quick access and the watch, Tavshil, the frame, and a portal linked from roburt for managing
-timers from a Mac. A browser is never a device, so timers don't ring there. Before publishing: account deletion has to
-reach this server too, as it does for Tavshil.
+Sign-in uses Baderech accounts: the accounts Worker must list `baderechtimers://`, `https://timers.baderech.app` and
+`com.beezyworks.timers`.
+
+Still to come: Control Center, widgets and the watch, Tavshil, and the frame. Before the App Store: deleting an account
+has to reach this server too.
 
 ## The test app
 
 `ios/` and `worker/` answer four questions on real phones. 3 and 4 passed on 2026-12-22 (iOS 27.3, phone locked): a
 push set the alarm in about a second, and another stopped it while it rang.
-
 
 1. Does "Hey Siri, set a 5 minute timer" reach this app instead of Clock?
 2. Does a locked phone ring on time, over 20 timers?
