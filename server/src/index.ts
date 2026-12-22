@@ -2,10 +2,19 @@ import { requireUser } from './auth'
 import { HttpError, type Env } from './env'
 import * as households from './households'
 import { joinPage } from './joinPage'
+import * as timers from './timers'
+
+export { TimerBox } from './timerBox'
 
 async function api(request: Request, env: Env, path: string): Promise<unknown> {
   const user = await requireUser(request, env)
   const route = `${request.method} ${path}`
+  const json = async () => ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>
+  if (route === 'GET /timers') return timers.list(env, user)
+  if (route === 'POST /timers') return timers.act(env, user, request.headers.get('x-device'), await json())
+  if (route === 'GET /settings') return { settings: await timers.getSettings(env, user) }
+  if (route === 'PUT /settings') return { settings: await timers.putSettings(env, user, await json()) }
+  if (route === 'PUT /household/home') return timers.setHome(env, user, await json())
   if (route === 'GET /me') return households.me(env, user)
   if (route === 'POST /invites') return households.createInvite(env, user)
   if (route === 'POST /household/leave') return households.leaveHousehold(env, user)
@@ -14,8 +23,7 @@ async function api(request: Request, env: Env, path: string): Promise<unknown> {
   if (invite && request.method === 'POST' && invite[2]) return households.acceptInvite(env, user, invite[1])
   const device = /^\/devices\/([\w-]+)$/.exec(path)
   if (device && request.method === 'PUT') {
-    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null
-    return households.saveDevice(env, user, device[1], body ?? {})
+    return households.saveDevice(env, user, device[1], await json())
   }
   if (device && request.method === 'DELETE') return households.removeDevice(env, user, device[1])
   throw new HttpError(404, 'not_found', 'Not found.')
@@ -28,6 +36,12 @@ export default {
     if (pathname === '/.well-known/apple-app-site-association')
       return Response.json({ applinks: { details: [{ appIDs: [env.APPLE_APP_ID], components: [{ '/': '/join/*' }] }] } })
     if (request.method === 'GET' && /^\/join\/[A-Z0-9]{12}$/.test(pathname)) return joinPage(pathname.slice(6))
+    // A phone's extension has no sign-in, only the code it was pushed.
+    const receipt = /^\/v1\/receipts\/([0-9a-f]{64}\.[0-9a-f-]{36})$/.exec(pathname)
+    if (receipt && request.method === 'POST') {
+      await timers.receipt(env, receipt[1]).catch((e) => console.error(e))
+      return new Response(null, { status: 204 })
+    }
     if (!pathname.startsWith('/v1/')) return new Response('Not found', { status: 404 })
     try {
       return Response.json(await api(request, env, pathname.slice(3)), { headers: { 'cache-control': 'no-store' } })

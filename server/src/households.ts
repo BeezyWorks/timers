@@ -1,5 +1,6 @@
 import type { User } from './auth'
 import { HttpError, type Env } from './env'
+import { beforeMoving } from './timers'
 
 const INVITE_DAYS = 7
 /** No look-alikes (0/O, 1/I/L), since someone may read one out loud. */
@@ -102,6 +103,7 @@ export async function acceptInvite(env: Env, user: User, code: string) {
   const invite = await openInvite(env, code)
   const from = await householdOf(env, user)
   if (from === invite.household) return me(env, user)
+  await beforeMoving(env, user)
   // One transaction: claim the invite, then move only if this person holds the claim.
   const [claim] = await env.DB.batch([
     env.DB.prepare('UPDATE invites SET used_by = ? WHERE code_hash = ? AND used_by IS NULL AND expires_at > ?')
@@ -119,6 +121,7 @@ export async function acceptInvite(env: Env, user: User, code: string) {
 
 /** Leaving puts you back in a household of your own. */
 export async function leaveHousehold(env: Env, user: User) {
+  await beforeMoving(env, user)
   const from = await householdOf(env, user)
   const id = crypto.randomUUID()
   await env.DB.batch([

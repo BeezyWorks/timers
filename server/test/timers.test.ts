@@ -1,0 +1,183 @@
+import { applyD1Migrations, env, runDurableObjectAlarm, runInDurableObject, SELF } from 'cloudflare:test'
+import { beforeEach, expect, it, vi } from 'vitest'
+
+const e = env as any
+const db = e.DB as D1Database
+const MIN = 60_000
+
+async function call(who: string, method: string, path: string, body?: unknown, device?: string) {
+  const res = await SELF.fetch(`https://timers.test/v1${path}`, {
+    method, headers: { authorization: `Bearer ${who}`, ...(device ? { 'x-device': device } : {}) }, body: body ? JSON.stringify(body) : undefined,
+  })
+  return { status: res.status, body: (await res.json()) as any }
+}
+const op = (who: string, body: object, device?: string) => call(who, 'POST', '/timers', body, device)
+const list = async (who: string) => (await call(who, 'GET', '/timers')).body.timers as any[]
+const start = (extra: object = {}) => {
+  const id = crypto.randomUUID().toUpperCase()
+  return { op: 'start', id, at: Date.now(), label: 'Rice', total: 10 * MIN, endsAt: Date.now() + 10 * MIN, shared: false, ...extra }
+}
+/** Waits for `n` pushes, then a moment more to catch any that shouldn't be there. */
+async function pushes(n: number) {
+  const got: any[] = []
+  const read = async () => got.push(...((await (await fetch('https://push.test/')).json()) as any[]))
+  await vi.waitFor(async () => { await read(); if (got.length < n) throw new Error(`${got.length} of ${n} pushes`) }, { timeout: 3000 })
+  await new Promise((r) => setTimeout(r, 60))
+  await read()
+  return got.map((p) => ({ to: p.token, kind: p.timer.kind, body: p.aps.alert.body, loud: p.aps.sound !== undefined, timer: p.timer }))
+    .sort((a, b) => a.to.localeCompare(b.to))
+}
+const brief = (list: Awaited<ReturnType<typeof pushes>>) => list.map((p) => `${p.to} ${p.kind}${p.loud ? '!' : ''}`)
+const box = async () => {
+  const { id } = (await call('ari', 'GET', '/me')).body.household
+  return e.TIMERS.get(e.TIMERS.idFromName(id))
+}
+
+// Ari has a phone (a1) and an iPad (a2); Dina has a phone (d1).
+const device = { a1: '00000000-0000-4000-8000-0000000000a1', a2: '00000000-0000-4000-8000-0000000000a2', d1: '00000000-0000-4000-8000-0000000000d1' }
+beforeEach(async () => {
+  await applyD1Migrations(db, e.MIGRATIONS)
+  await db.batch(['devices', 'invites', 'members', 'households', 'settings'].map((t) => db.prepare(`DELETE FROM ${t}`)))
+  const { code } = (await call('ari', 'POST', '/invites')).body
+  await call('dina', 'POST', `/invites/${code}/accept`)
+  for (const [who, d] of [['ari', 'a1'], ['ari', 'a2'], ['dina', 'd1']] as const)
+    await call(who, 'PUT', `/devices/${device[d]}`, { name: d, platform: 'ios', pushToken: d })
+  await fetch('https://push.test/')
+})
+
+it('starts a private timer on my other devices, quietly, and nowhere else', async () => {
+  const t = start()
+  expect((await op('ari', t, device.a1)).status).toBe(200)
+  expect(await list('ari')).toMatchObject([{ id: t.id, label: 'Rice', rings: true, shared: false }])
+  expect(await list('dina')).toEqual([])
+  const sent = await pushes(1)
+  expect(brief(sent)).toEqual(['a2 on'])
+  expect(sent[0].timer.endsAt).toBe(t.endsAt)
+  // Sending it again, as a phone does after a lost answer, changes nothing.
+  await op('ari', t, device.a1)
+  expect((await list('ari')).length).toBe(1)
+})
+
+it('hands a timer over: loud for them, and both ring', async () => {
+  const t = start({ label: 'Veggies', people: ['dina'] })
+  await op('ari', t, device.a1)
+  const sent = await pushes(2)
+  expect(brief(sent)).toEqual(['a2 on', 'd1 handed!'])
+  expect(sent[1].body).toBe('From Ari: 10 min left')
+  expect((await list('dina'))[0].rings).toBe(true)
+  // Her phone reports the alarm is set, and Ari can see that.
+  const res = await SELF.fetch(`https://timers.test/v1/receipts/${sent[1].timer.receipt}`, { method: 'POST' })
+  expect(res.status).toBe(204)
+  const dina = (await list('ari'))[0].people.find((p: any) => p.id === 'dina')
+  expect(dina.phones).toEqual([{ name: 'd1', isSet: true }])
+})
+
+it('dismisses for all my devices but nobody else’s', async () => {
+  const t = start({ people: ['dina'] })
+  await op('ari', t, device.a1)
+  await pushes(2)
+  await op('ari', { op: 'dismiss', id: t.id, endsAt: t.endsAt }, device.a1)
+  expect(brief(await pushes(1))).toEqual(['a2 off'])
+  expect((await list('ari'))[0].rings).toBe(false)
+  expect((await list('dina'))[0].rings).toBe(true)
+  await op('dina', { op: 'dismiss', id: t.id, endsAt: t.endsAt }, device.d1)
+  expect(await list('dina')).toEqual([])
+})
+
+it('is one timer for everyone: a pause, added time or cancel reaches all', async () => {
+  const t = start({ people: ['dina'] })
+  await op('ari', t, device.a1)
+  await pushes(2)
+  await op('dina', { op: 'time', id: t.id, at: Date.now(), total: t.total, left: 5 * MIN }, device.d1)
+  expect(brief(await pushes(2))).toEqual(['a1 on', 'a2 on'])
+  expect((await list('ari'))[0]).toMatchObject({ endsAt: null, left: 5 * MIN })
+  await op('dina', { op: 'cancel', id: t.id }, device.d1)
+  const off = await pushes(2)
+  expect(brief(off)).toEqual(['a1 off', 'a2 off'])
+  expect(off[0].body).toBe('Stopped by Dina')
+  // A late retry of the start must not bring it back.
+  await op('ari', t, device.a1)
+  expect(await list('ari')).toEqual([])
+})
+
+it('lets the last change win even if it arrives first, and keeps a pause made while offline', async () => {
+  const t = start({ at: Date.now() - 60_000 })
+  await op('ari', t)
+  await op('ari', { op: 'time', id: t.id, at: Date.now() - 50_000, total: t.total, left: 4 * MIN })
+  expect((await list('ari'))[0].left).toBe(4 * MIN)
+  await op('ari', { op: 'time', id: t.id, at: Date.now() - 55_000, total: t.total, left: 8 * MIN })
+  expect((await list('ari'))[0].left).toBe(4 * MIN)
+})
+
+it('ignores a dismiss meant for before time was added', async () => {
+  const t = start()
+  await op('ari', t)
+  await op('ari', { op: 'time', id: t.id, at: Date.now(), total: t.total, endsAt: t.endsAt + MIN })
+  await op('ari', { op: 'dismiss', id: t.id, endsAt: t.endsAt })
+  expect((await list('ari')).length).toBe(1)
+})
+
+it('shows household timers, lets people opt in and out, and keeps private ones private', async () => {
+  const t = start({ shared: true })
+  await op('ari', t, device.a1)
+  await pushes(1)
+  expect((await list('dina'))[0].rings).toBe(false)
+  await op('dina', { op: 'ring', id: t.id, on: true }, device.d1)
+  expect((await list('dina'))[0].rings).toBe(true)
+  expect((await op('dina', { op: 'share', id: t.id, shared: false })).body.error).toBe('owner')
+  await op('ari', { op: 'share', id: t.id, shared: false })
+  await op('dina', { op: 'ring', id: t.id, on: false }, device.d1)
+  expect(await list('dina')).toEqual([])
+  expect((await op('dina', { op: 'cancel', id: t.id })).body.error).toBe('missing')
+  expect((await op('ari', { op: 'push', id: t.id, person: 'stranger' })).body.error).toBe('person')
+})
+
+it('pushes when time is up, then gives up on a ring nobody answers', async () => {
+  const t = start({ people: ['dina'], endsAt: Date.now() + 400 })
+  await op('ari', t, device.a1)
+  await pushes(2)
+  const stub = await box()
+  await new Promise((r) => setTimeout(r, 450))
+  await runDurableObjectAlarm(stub)
+  expect(brief(await pushes(3))).toEqual(['a1 ring!', 'a2 ring!', 'd1 ring!'])
+  await runInDurableObject(stub, (_: unknown, state: DurableObjectState) => {
+    state.storage.sql.exec('UPDATE timers SET endsAt = endsAt - 3600000')
+  })
+  await runDurableObjectAlarm(stub)
+  expect(await list('ari')).toEqual([])
+  expect(brief(await pushes(3))).toEqual(['a1 off', 'a2 off', 'd1 off'])
+})
+
+it('refuses anything that would ring on Shabbos, however it is asked', async () => {
+  await call('ari', 'PUT', '/household/home', { latitude: 41.8781, longitude: -87.6298, oneDayYomTov: false })
+  const { body } = await call('ari', 'GET', '/timers')
+  expect(body.home).toEqual({ latitude: 41.88, longitude: -87.63, oneDayYomTov: false })
+  const inside = body.quiet.find((q: any) => q.start > Date.now()).start + 60 * MIN
+  expect((await op('ari', start({ endsAt: inside, total: inside - Date.now() }))).body.error).toBe('quiet')
+  const t = start({ endsAt: Date.now() + 1000 })
+  if (!body.quiet.some((q: any) => q.start <= t.endsAt && q.end > t.endsAt)) {
+    await op('ari', t)
+    expect((await op('ari', { op: 'time', id: t.id, at: Date.now(), total: 1000, endsAt: inside })).body.error).toBe('quiet')
+  }
+})
+
+it('finds development phones and forgets dead ones', async () => {
+  await call('ari', 'PUT', `/devices/${device.a1}`, { name: 'a1', platform: 'ios', pushToken: 'dev1' })
+  await call('ari', 'PUT', `/devices/${device.a2}`, { name: 'a2', platform: 'ios', pushToken: 'dead1' })
+  await op('ari', start())
+  expect(brief(await pushes(1))).toEqual(['dev1 on'])
+  await vi.waitFor(async () => {
+    const phones = (await call('ari', 'GET', '/me')).body.devices
+    expect(phones.map((d: any) => d.canPush)).toEqual([true, false])
+  })
+})
+
+it('keeps presets, and turns away nonsense', async () => {
+  const settings = { sharedByDefault: true, presets: [{ id: crypto.randomUUID().toUpperCase(), label: 'Cookies', total: 12 * MIN }] }
+  await call('ari', 'PUT', '/settings', settings)
+  expect((await call('ari', 'GET', '/settings')).body.settings).toEqual(settings)
+  expect((await call('dina', 'GET', '/settings')).body.settings).toBe(null)
+  for (const body of [{}, { op: 'start' }, start({ total: -1 }), start({ endsAt: 'soon' }), start({ shared: 1 }), { op: 'time', id: start().id, at: 1, total: 5 }])
+    expect((await op('ari', body)).status).toBe(400)
+  expect((await op('ari', start({ endsAt: Date.now() - 1 }))).body.error).toBe('over')
+})

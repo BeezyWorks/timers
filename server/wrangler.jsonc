@@ -8,7 +8,12 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "timers", "database_id": "60691eb5-0d61-4503-b863-9f368af9d59e", "migrations_dir": "migrations" }
   ],
+  // One object per household holds its running timers.
+  "durable_objects": { "bindings": [{ "name": "TIMERS", "class_name": "TimerBox" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TimerBox"] }],
   // Sign-in is checked against the Baderech accounts Worker.
   "services": [{ "binding": "AUTH", "service": "beezyworks-accounts" }],
-  "vars": { "AUTH_URL": "https://auth.baderech.app", "PUBLIC_URL": "https://timers.baderech.app", "APPLE_APP_ID": "AB366ZP245.com.beezyworks.timers" }
+  "vars": { "AUTH_URL": "https://auth.baderech.app", "PUBLIC_URL": "https://timers.baderech.app", "APPLE_APP_ID": "AB366ZP245.com.beezyworks.timers",
+    "APNS_TEAM_ID": "AB366ZP245", "APNS_TOPIC": "com.beezyworks.timers" }
+  // Secrets: APNS_KEY (the .p8 text), APNS_KEY_ID.
 }

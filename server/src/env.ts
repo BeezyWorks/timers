@@ -1,5 +1,9 @@
-export interface Env {
+import type { ApnsEnv } from './apns'
+import type { TimerBox } from './timerBox'
+
+export interface Env extends ApnsEnv {
   DB: D1Database
+  TIMERS: DurableObjectNamespace<TimerBox>
   AUTH?: Fetcher
   AUTH_URL: string
   PUBLIC_URL: string

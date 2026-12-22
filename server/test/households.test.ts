@@ -87,6 +87,15 @@ it('keeps devices per person and moves a phone to whoever signs in on it', async
   expect((await call('ari', 'PUT', `/devices/${phone(2)}`, { name: 'Mac', platform: 'macos' })).status).toBe(400)
 })
 
+it('makes you finish your timers before changing households', async () => {
+  const id = crypto.randomUUID()
+  await call('dina', 'POST', '/timers', { op: 'start', id, at: Date.now(), label: 'Rice', total: 60_000, endsAt: Date.now() + 60_000, shared: false })
+  const { code } = await invite('ari')
+  expect((await call('dina', 'POST', `/invites/${code}/accept`)).body.error).toBe('busy')
+  await call('dina', 'POST', '/timers', { op: 'cancel', id })
+  expect((await call('dina', 'POST', `/invites/${code}/accept`)).status).toBe(200)
+})
+
 it('serves the join page and the link file', async () => {
   const page = await SELF.fetch('https://timers.test/join/ABCDEFGH2345')
   expect(await page.text()).toContain('baderechtimers://join/ABCDEFGH2345')

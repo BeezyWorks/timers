@@ -1,0 +1,335 @@
+import SwiftUI
+import UIKit
+
+/// The timers, and everything a person can do to them. Changes show and set alarms at once, then go to the server in order;
+/// with no signal they wait here.
+@MainActor @Observable
+final class TimerStore {
+  static let shared = TimerStore()
+
+  struct Preset: Codable, Identifiable, Equatable, Sendable {
+    var id = UUID().uuidString
+    var label: String
+    /// Milliseconds.
+    var total: Double
+  }
+  struct Settings: Codable, Equatable, Sendable {
+    /// New timers are visible to the household.
+    var sharedByDefault = false
+    var presets: [Preset] = [
+      .init(label: "Rice", total: 18 * 60_000), .init(label: "Cookies", total: 12 * 60_000), .init(label: "Steak", total: 8 * 60_000),
+    ]
+  }
+  struct Home: Codable, Equatable, Sendable { var latitude, longitude: Double; var oneDayYomTov: Bool }
+  struct Quiet: Codable, Equatable, Sendable { var start, end: Double }
+
+  private struct Snapshot: Codable, Sendable {
+    var seq = 0
+    var timers: [HouseTimer] = []
+    var home: Home?
+    var quiet: [Quiet] = []
+  }
+  /// One change, exactly as the server takes it.
+  private struct Op: Codable, Sendable {
+    var op: String
+    var id: String
+    var at = Date.now.ms
+    var label: String?
+    var total, endsAt, left: Double?
+    var shared, on: Bool?
+    var people: [String]?
+    var person: String?
+  }
+  private struct Saved: Codable { var snapshot: Snapshot; var waiting: [Op]; var settings: Settings; var settingsWaiting: Bool }
+
+  /// Everything this person can see, soonest first, with paused ones last.
+  private(set) var timers: [HouseTimer] = []
+  private(set) var settings = Settings()
+  /// Something went wrong that the person should know. The screen shows it and sets it back to nil.
+  var problem: String?
+  /// Changes are waiting for a signal.
+  private(set) var isOffline = false
+  private(set) var alarmsAllowed = true
+
+  var home: Home? { snapshot.home }
+  /// Running, paused or ringing for me.
+  var mine: [HouseTimer] { timers.filter(\.rings) }
+  /// Other people's, which I can see but don't ring here. A finished one is of no interest.
+  var household: [HouseTimer] { timers.filter { !$0.rings && !$0.isOver() } }
+
+  private var snapshot = Snapshot()
+  private var waiting: [Op] = []
+  private var settingsWaiting = false
+  private var sending: Task<Void, Never>?
+  private var demo = false
+  private var myID: String { Account.shared.me?.user.id ?? "" }
+  private static let file = URL.applicationSupportDirectory.appending(path: "timers.json")
+
+  private init() {
+    guard let data = try? Data(contentsOf: Self.file), let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return }
+    (snapshot, waiting, settings, settingsWaiting) = (saved.snapshot, saved.waiting, saved.settings, saved.settingsWaiting)
+    rebuild()
+  }
+
+  // MARK: What a person can do
+
+  /// Starts a timer here and for `people`. Returns nil, with `problem` set, if it can't be.
+  @discardableResult
+  func start(label: String = "", seconds: TimeInterval, shared: Bool? = nil, people: [String] = []) -> String? {
+    let ends = Date.now.addingTimeInterval(seconds)
+    guard seconds >= 1, allowed(ends) else { return nil }
+    let id = UUID().uuidString
+    change(Op(op: "start", id: id, label: label, total: seconds * 1000, endsAt: ends.ms, shared: shared ?? settings.sharedByDefault, people: people))
+    return id
+  }
+
+  func start(_ preset: Preset) { start(label: preset.label, seconds: preset.total / 1000) }
+
+  func pause(_ id: String) {
+    guard let t = timer(id), !t.isPaused, !t.isOver() else { return }
+    change(Op(op: "time", id: id, total: t.total, left: (t.remaining() * 1000).rounded()))
+  }
+
+  func resume(_ id: String) {
+    guard let t = timer(id), t.isPaused else { return }
+    let ends = Date.now.addingTimeInterval(t.remaining())
+    guard allowed(ends) else { return }
+    change(Op(op: "time", id: id, total: t.total, endsAt: ends.ms))
+  }
+
+  /// Adds or, if negative, takes away. On a ringing timer it starts again with just that much.
+  func add(_ seconds: TimeInterval, to id: String) {
+    guard let t = timer(id) else { return }
+    let left = max(1, t.remaining() + seconds)
+    let total = t.isOver() ? left * 1000 : max(t.total + seconds * 1000, left * 1000)
+    if t.isPaused { return change(Op(op: "time", id: id, total: total, left: left * 1000)) }
+    let ends = Date.now.addingTimeInterval(left)
+    guard allowed(ends) else { return }
+    change(Op(op: "time", id: id, total: total, endsAt: ends.ms))
+  }
+
+  /// Silences the ring on all my devices. Other people's keep ringing.
+  func dismiss(_ id: String) {
+    guard let t = timer(id), let ends = t.endsAt else { return }
+    change(Op(op: "dismiss", id: id, endsAt: ends))
+  }
+
+  /// Ends it for everyone.
+  func cancel(_ id: String) { change(Op(op: "cancel", id: id)) }
+  func rename(_ id: String, to label: String) { change(Op(op: "label", id: id, label: label)) }
+  /// Owner only.
+  func setShared(_ id: String, _ shared: Bool) { change(Op(op: "share", id: id, shared: shared)) }
+  /// Makes it ring on someone else's devices too.
+  func push(_ id: String, to person: String) { change(Op(op: "push", id: id, person: person)) }
+  /// Whether it rings on my devices.
+  func setRings(_ id: String, _ on: Bool) { change(Op(op: "ring", id: id, on: on)) }
+
+  func save(_ settings: Settings) {
+    self.settings = settings
+    settingsWaiting = true
+    keep()
+    send()
+  }
+
+  func setHome(_ home: Home) async throws {
+    if demo { return snapshot.home = home }
+    guard let token = Account.shared.token else { return }
+    take(try await Server.call("PUT", "household/home", token: token, body: home))
+  }
+
+  // MARK: Handy for screens
+
+  func timer(_ id: String) -> HouseTimer? { timers.first { $0.id == id } }
+  func isMine(_ timer: HouseTimer) -> Bool { timer.owner == myID }
+  func name(_ person: String) -> String {
+    person == myID ? "You" : Account.shared.me?.household.members.first { $0.id == person }?.name ?? "Someone"
+  }
+  /// The household, without me.
+  var others: [Me.Member] { Account.shared.me?.household.members.filter { $0.id != myID } ?? [] }
+
+  // MARK: Keeping up
+
+  /// While the app is on screen.
+  func keepFresh() async {
+    guard !demo else { return }
+    alarmsAllowed = await AlarmBook.authorize()
+    if !settingsWaiting, let token = Account.shared.token {
+      struct Answer: Decodable, Sendable { var settings: Settings? }
+      let answer: Answer? = try? await Server.call("GET", "settings", token: token)
+      if let theirs = answer?.settings, !settingsWaiting { settings = theirs }
+    }
+    while !Task.isCancelled {
+      await refresh()
+      try? await Task.sleep(for: .seconds(10))
+    }
+  }
+
+  func refresh() async {
+    guard !demo, let token = Account.shared.token else { return }
+    send()
+    await sending?.value
+    guard waiting.isEmpty else { return }
+    if let fresh: Snapshot = try? await Server.call("GET", "timers", token: token) { take(fresh) }
+  }
+
+  /// For buttons outside the app: does it, and stays awake until the server knows.
+  func fromLockScreen(_ work: (TimerStore) -> Void) async {
+    work(self)
+    await sending?.value
+    await matching?.value
+  }
+
+  /// After signing out. Nothing should ring here any more.
+  func forget() {
+    sending?.cancel()
+    (snapshot, waiting, settings, settingsWaiting, timers) = (Snapshot(), [], Settings(), false, [])
+    try? FileManager.default.removeItem(at: Self.file)
+    Task { await AlarmBook.clear() }
+  }
+
+  // MARK: Inside
+
+  private func allowed(_ ends: Date) -> Bool {
+    let quiet = snapshot.quiet.contains { ends.ms >= $0.start && ends.ms < $0.end }
+    if quiet { problem = "That would ring on Shabbos or Yom Tov." }
+    return !quiet
+  }
+
+  private func change(_ op: Op) {
+    waiting.append(op)
+    rebuild()
+    // This phone first: the alarm must not wait for the network.
+    if let t = timer(op.id) { match { try? await AlarmBook.apply(t.wish, seq: nil) } }
+    else { match { try? await AlarmBook.apply(.init(id: op.id, label: "", total: 0, endsAt: nil, on: false), seq: nil) } }
+    keep()
+    send()
+  }
+
+  private var matching: Task<Void, Never>?
+  /// Alarm changes happen one after another, in the order they were made.
+  private func match(_ work: @escaping @Sendable () async -> Void) {
+    guard !demo else { return }
+    let before = matching
+    matching = Task {
+      await before?.value
+      await work()
+    }
+  }
+
+  private func take(_ fresh: Snapshot) {
+    // Answers can arrive out of order.
+    guard fresh.seq >= snapshot.seq || waiting.isEmpty else { return }
+    snapshot = fresh
+    rebuild()
+    keep()
+    let (wishes, seq) = (timers.map(\.wish), fresh.seq)
+    match { await AlarmBook.match(wishes, seq: seq) }
+  }
+
+  private func send() {
+    guard !demo, sending == nil, !waiting.isEmpty || settingsWaiting, let token = Account.shared.token else { return }
+    let pass = UIApplication.shared.beginBackgroundTask()
+    sending = Task {
+      defer {
+        sending = nil
+        UIApplication.shared.endBackgroundTask(pass)
+      }
+      while let op = waiting.first, !Task.isCancelled {
+        do {
+          let fresh: Snapshot = try await Server.call("POST", "timers", token: token, body: op, device: Account.shared.deviceID)
+          guard !Task.isCancelled else { return }
+          waiting.removeFirst()
+          isOffline = false
+          take(fresh)
+        } catch let refusal as Problem where (400..<500).contains(refusal.status) {
+          guard !refusal.signedOut, !Task.isCancelled else { return }
+          // The server said no, so put things back as they were.
+          waiting.removeFirst()
+          problem = refusal.message
+          rebuild()
+          keep()
+          let (wishes, seq) = (timers.map(\.wish), snapshot.seq)
+          match { await AlarmBook.match(wishes, seq: seq) }
+        } catch {
+          isOffline = true
+          return
+        }
+      }
+      if settingsWaiting, !Task.isCancelled {
+        struct Answer: Decodable, Sendable {}
+        let sent = settings
+        if (try? await Server.call("PUT", "settings", token: token, body: sent) as Answer) != nil, settings == sent { settingsWaiting = false }
+        keep()
+      }
+    }
+  }
+
+  private func keep() {
+    guard !demo else { return }
+    try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
+    let saved = Saved(snapshot: snapshot, waiting: waiting, settings: settings, settingsWaiting: settingsWaiting)
+    try? JSONEncoder().encode(saved).write(to: Self.file, options: [.atomic, .noFileProtection])
+  }
+
+  /// What the server last said, plus what it hasn't heard yet.
+  private func rebuild() {
+    var list = snapshot.timers
+    for op in waiting { Self.apply(op, to: &list, me: myID) }
+    timers = list.sorted { ($0.endsAt ?? .infinity, $0.id) < ($1.endsAt ?? .infinity, $1.id) }
+  }
+
+  private static func apply(_ op: Op, to list: inout [HouseTimer], me: String) {
+    if op.op == "start" {
+      guard !list.contains(where: { $0.id == op.id }) else { return }
+      let people = ([me] + (op.people ?? [])).map { HouseTimer.Person(id: $0, dismissed: false, phones: []) }
+      list.append(.init(
+        id: op.id, label: op.label ?? "", owner: me, shared: op.shared ?? false, total: op.total ?? 0, endsAt: op.endsAt,
+        rings: true, people: people))
+      return
+    }
+    guard let i = list.firstIndex(where: { $0.id == op.id }) else { return }
+    func ear(_ id: String) { if !list[i].people.contains(where: { $0.id == id }) { list[i].people.append(.init(id: id, dismissed: false, phones: [])) } }
+    switch op.op {
+    case "time": (list[i].total, list[i].endsAt, list[i].left) = (op.total ?? list[i].total, op.endsAt, op.left)
+    case "label": list[i].label = op.label ?? ""
+    case "share": list[i].shared = op.shared ?? false
+    case "push": if let person = op.person { ear(person) }
+    case "ring":
+      list[i].rings = op.on ?? false
+      if list[i].rings { ear(me) } else { list[i].people.removeAll { $0.id == me } }
+      if !list[i].shared, list[i].people.isEmpty || !list[i].rings { list.remove(at: i) }
+    case "dismiss":
+      if list[i].people.allSatisfy({ $0.id == me || $0.dismissed }) { list.remove(at: i) } else { list[i].rings = false }
+    default: list.remove(at: i)
+    }
+  }
+
+  #if DEBUG
+    /// Made-up timers and people, no server and no alarms: launch with `-demo`.
+    func loadDemo() {
+      demo = true
+      waiting = []
+      func t(_ label: String, _ total: Double, left: Double, owner: String = "me", paused: Bool = false, shared: Bool = false,
+        rings: Bool = true, with people: [HouseTimer.Person] = [], source: String? = nil) -> HouseTimer {
+        let me: [HouseTimer.Person] = rings ? [.init(id: "me", dismissed: false, phones: [])] : []
+        return .init(
+          id: UUID().uuidString, label: label, owner: owner, shared: shared, total: total * 60_000,
+          endsAt: paused ? nil : Date.now.addingTimeInterval(left * 60).ms, left: paused ? left * 60_000 : nil, source: source,
+          rings: rings, people: me + people)
+      }
+      let dina = HouseTimer.Person(id: "dina", dismissed: false, phones: [.init(name: "iPhone", isSet: true)])
+      let ringing = ProcessInfo.processInfo.arguments.contains("-ringing")
+      snapshot = Snapshot(timers: [
+        t("Veggies", 20, left: ringing ? -0.1 : 13.4, with: [dina]), t("Rice", 18, left: 4.2, source: "Tavshil"), t("", 45, left: 31.5),
+        t("Dough", 90, left: 62, paused: true, shared: true),
+        t("Video games", 20, left: 8.7, owner: "dina", shared: true, rings: false, with: [dina]),
+      ])
+      if ProcessInfo.processInfo.arguments.contains("-empty") { snapshot.timers = [] }
+      rebuild()
+    }
+  #endif
+}
+
+extension HouseTimer {
+  var wish: AlarmWish { .init(id: id, label: label, total: total, endsAt: endsAt, on: rings) }
+}

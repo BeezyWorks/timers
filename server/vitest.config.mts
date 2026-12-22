@@ -1,5 +1,21 @@
 import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-pool-workers'
+import { generateKeyPairSync } from 'node:crypto'
 import { defineConfig } from 'vitest/config'
+
+// A stand-in for Apple: it keeps what it was sent, and a test reads and clears that at push.test. Phones whose token
+// starts with "dead" are gone; "dev" ones only exist on the sandbox host.
+let pushes: unknown[] = []
+async function outside(request: Request) {
+  const url = new URL(request.url)
+  if (url.host === 'push.test') return Response.json(pushes.splice(0))
+  const token = url.pathname.split('/').pop()!
+  const sandbox = url.host.includes('sandbox')
+  if (token.startsWith('dead') || token.startsWith('dev') !== sandbox)
+    return Response.json({ reason: 'BadDeviceToken' }, { status: 400 })
+  pushes.push({ token, ...((await request.json()) as object) })
+  return new Response()
+}
+const apnsKey = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' })
 
 export default defineConfig(async () => ({
   plugins: [
@@ -8,12 +24,18 @@ export default defineConfig(async () => ({
       miniflare: {
         compatibilityDate: '2026-08-22',
         d1Databases: ['DB'],
+        durableObjects: { TIMERS: { className: 'TimerBox', useSQLite: true } },
         bindings: {
           MIGRATIONS: await readD1Migrations(new URL('./migrations', import.meta.url).pathname),
           AUTH_URL: 'https://auth.test',
           PUBLIC_URL: 'https://timers.test',
           APPLE_APP_ID: 'TEAM.app',
+          APNS_TEAM_ID: 'TEAM',
+          APNS_KEY: apnsKey,
+          APNS_KEY_ID: 'KEY',
+          APNS_TOPIC: 'app',
         },
+        outboundService: outside,
         // A stand-in accounts service: "Bearer ari" is Ari.
         serviceBindings: {
           AUTH: (request: Request) => {

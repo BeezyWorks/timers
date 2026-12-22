@@ -81,7 +81,7 @@ final class Account {
   private func call<T: Decodable & Sendable>(
     _ method: String, _ path: String, body: (any Encodable & Sendable)? = nil
   ) async throws -> T {
-    guard let token else { throw Problem(message: "Please sign in.", signedOut: true) }
+    guard let token else { throw Problem(message: "Please sign in.", status: 401) }
     do { return try await Server.call(method, path, token: token, body: body) } catch let problem as Problem {
       // Only if it is still the same sign-in: an old request must not sign out a new one.
       if problem.signedOut, token == self.token { forget() }
@@ -91,6 +91,8 @@ final class Account {
 
   private func keep(_ me: Me) {
     self.me = me
+    // The push extension checks this, so a push for someone who signed out here does nothing.
+    UserDefaults(suiteName: AlarmBook.group)?.set(me.user.id, forKey: "user")
     defaults.set(try? JSONEncoder().encode(me), forKey: "me")
   }
 
@@ -99,5 +101,16 @@ final class Account {
     token = nil
     me = nil
     defaults.removeObject(forKey: "me")
+    UserDefaults(suiteName: AlarmBook.group)?.removeObject(forKey: "user")
+    TimerStore.shared.forget()
   }
+
+  #if DEBUG
+    func loadDemo() {
+      me = Me(
+        user: .init(id: "me", name: "Ari"),
+        household: .init(id: "h", members: [.init(id: "me", name: "Ari"), .init(id: "dina", name: "Dina"), .init(id: "noa", name: "Noa")]),
+        devices: [.init(id: deviceID, name: "iPhone", platform: "ios", canPush: true), .init(id: "x", name: "iPad", platform: "ios", canPush: true)])
+    }
+  #endif
 }

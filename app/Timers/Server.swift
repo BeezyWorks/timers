@@ -23,7 +23,9 @@ struct InvitePreview: Decodable, Sendable { var invitedBy: String; var alreadyMe
 /// Something to show the person, in plain words.
 struct Problem: LocalizedError {
   var message: String
-  var signedOut = false
+  /// The server's status, or 0 if this isn't an answer from it.
+  var status = 0
+  var signedOut: Bool { status == 401 }
   var errorDescription: String? { message }
 }
 
@@ -43,11 +45,12 @@ enum Server {
   }()
 
   private static func send(
-    _ method: String, _ url: URL, token: String? = nil, body: (any Encodable & Sendable)? = nil
+    _ method: String, _ url: URL, token: String? = nil, body: (any Encodable & Sendable)? = nil, device: String? = nil
   ) async throws -> (Data, HTTPURLResponse) {
     var request = URLRequest(url: url)
     request.httpMethod = method
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "authorization") }
+    if let device { request.setValue(device, forHTTPHeaderField: "x-device") }
     if let body {
       request.setValue("application/json", forHTTPHeaderField: "content-type")
       request.httpBody = try JSONEncoder().encode(body)
@@ -61,12 +64,12 @@ enum Server {
   private struct Failure: Decodable { var message: String }
 
   static func call<T: Decodable & Sendable>(
-    _ method: String, _ path: String, token: String, body: (any Encodable & Sendable)? = nil
+    _ method: String, _ path: String, token: String, body: (any Encodable & Sendable)? = nil, device: String? = nil
   ) async throws -> T {
-    let (data, response) = try await send(method, timers.appending(path: "v1/\(path)"), token: token, body: body)
+    let (data, response) = try await send(method, timers.appending(path: "v1/\(path)"), token: token, body: body, device: device)
     guard response.statusCode == 200 else {
       let message = (try? JSONDecoder().decode(Failure.self, from: data))?.message
-      throw Problem(message: message ?? "The timer server isn’t answering.", signedOut: response.statusCode == 401)
+      throw Problem(message: message ?? "The timer server isn’t answering.", status: response.statusCode)
     }
     return try JSONDecoder().decode(T.self, from: data)
   }

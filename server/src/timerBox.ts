@@ -1,0 +1,309 @@
+import { DurableObject } from 'cloudflare:workers'
+
+import { push } from './apns'
+import type { User } from './auth'
+import type { Env } from './env'
+import { quietTimes, type Home } from './quiet'
+
+const MINUTE = 60_000
+/** A ring nobody answers is dropped after this. */
+const RING_FOR = 60 * MINUTE
+/** How far apart two people's clocks may be before "last" is taken literally. */
+const CLOCK_SKEW = 2_000
+const LONGEST = 7 * 24 * 60 * MINUTE
+
+type Row = {
+  id: string
+  label: string
+  owner: string
+  shared: number
+  total: number
+  /** When it rings; null while paused. */
+  endsAt: number | null
+  /** What was left when it was paused. */
+  left: number | null
+  rang: number
+  changedAt: number
+  source: string | null
+}
+/** Someone the timer rings for. */
+type Ear = { timerId: string; userId: string; dismissed: number }
+type Phone = { id: string; userId: string; name: string; token: string }
+
+/** What a phone or web page can ask for. Times are epoch ms. `at` is when the person did it, which may be before now. */
+export type Op =
+  | { op: 'start'; id: string; at: number; label: string; total: number; endsAt: number; shared: boolean; people?: string[]; source?: string }
+  | { op: 'time'; id: string; at: number; total: number; endsAt?: number; left?: number }
+  | { op: 'label'; id: string; label: string }
+  | { op: 'share'; id: string; shared: boolean }
+  | { op: 'push'; id: string; person: string }
+  | { op: 'ring'; id: string; on: boolean }
+  | { op: 'dismiss'; id: string; endsAt: number }
+  | { op: 'cancel'; id: string }
+
+/** Refusals come back as values: errors thrown across the object boundary lose their type. */
+export type Refusal = { refused: string; message: string }
+const refuse = (refused: string, message: string): Refusal => ({ refused, message })
+
+export class TimerBox extends DurableObject<Env> {
+  private sql = this.ctx.storage.sql
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env)
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS timers (id TEXT PRIMARY KEY, label TEXT NOT NULL, owner TEXT NOT NULL, shared INTEGER NOT NULL,
+        total INTEGER NOT NULL, endsAt INTEGER, left INTEGER, rang INTEGER NOT NULL DEFAULT 0, changedAt INTEGER NOT NULL, source TEXT);
+      CREATE TABLE IF NOT EXISTS ears (timerId TEXT NOT NULL, userId TEXT NOT NULL, dismissed INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (timerId, userId));
+      CREATE TABLE IF NOT EXISTS receipts (code TEXT PRIMARY KEY, timerId TEXT NOT NULL, deviceId TEXT NOT NULL, userId TEXT NOT NULL,
+        name TEXT NOT NULL, seq INTEGER NOT NULL, isSet INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS ended (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS counter (one INTEGER PRIMARY KEY CHECK (one = 1), seq INTEGER NOT NULL);
+      INSERT OR IGNORE INTO counter VALUES (1, 0);
+    `)
+  }
+
+  private timer = (id: string) => this.sql.exec<Row>('SELECT * FROM timers WHERE id = ?', id).toArray()[0] as Row | undefined
+  private ears = (id: string) => this.sql.exec<Ear>('SELECT * FROM ears WHERE timerId = ?', id).toArray()
+  private seq = () => this.sql.exec<{ seq: number }>('SELECT seq FROM counter').one().seq
+  private bump = () => this.sql.exec<{ seq: number }>('UPDATE counter SET seq = seq + 1 RETURNING seq').one().seq
+
+  private canSee = (t: Row, user: string) => Boolean(t.shared) || this.ears(t.id).some((e) => e.userId === user)
+
+  /** Everything this person may see. `seq` rises with every change, so a phone can tell old news from new. */
+  snapshot(user: string) {
+    const now = Date.now()
+    return {
+      now,
+      seq: this.seq(),
+      timers: this.sql.exec<Row>('SELECT * FROM timers ORDER BY endsAt IS NULL, endsAt, id').toArray().flatMap((t) => {
+        const ears = this.ears(t.id)
+        const mine = ears.find((e) => e.userId === user)
+        if (!t.shared && !mine) return []
+        const phones = this.sql
+          .exec<{ userId: string; name: string; isSet: number }>(
+            'SELECT userId, name, MAX(isSet) AS isSet FROM receipts WHERE timerId = ? GROUP BY deviceId ORDER BY name', t.id)
+          .toArray()
+        return [{
+          id: t.id, label: t.label, owner: t.owner, shared: Boolean(t.shared), total: t.total,
+          endsAt: t.endsAt, left: t.left, source: t.source,
+          rings: Boolean(mine && !mine.dismissed),
+          people: ears.map((e) => ({
+            id: e.userId, dismissed: Boolean(e.dismissed),
+            phones: phones.filter((p) => p.userId === e.userId).map((p) => ({ name: p.name, isSet: Boolean(p.isSet) })),
+          })),
+        }]
+      }),
+    }
+  }
+
+  async act(user: User, fromDevice: string | null, home: Home | null, op: Op): Promise<Refusal | { ok: true }> {
+    const now = Date.now()
+    const quiet = (endsAt: number) =>
+      home && quietTimes(home, now, 8).some((q) => endsAt >= q.start && endsAt < q.end)
+        ? refuse('quiet', 'That would ring on Shabbos or Yom Tov.') : null
+
+    if (op.op === 'start') {
+      // A retry of one that arrived, even if it has ended since, must not start it again.
+      const known = this.timer(op.id) || this.sql.exec('SELECT 1 FROM ended WHERE id = ?', op.id).toArray().length
+      if (known) return { ok: true }
+      if (op.endsAt <= now) return refuse('over', 'That timer already ended.')
+      if (op.endsAt - now > LONGEST) return refuse('long', 'Timers can be up to a week long.')
+      const no = quiet(op.endsAt)
+      if (no) return no
+      const people = await this.members(user.id, op.people ?? [])
+      if (!people) return refuse('person', 'That person isn’t in your household.')
+      this.sql.exec('INSERT INTO timers (id, label, owner, shared, total, endsAt, changedAt, source) VALUES (?,?,?,?,?,?,?,?)',
+        op.id, op.label, user.id, op.shared ? 1 : 0, op.total, op.endsAt, Math.min(op.at, now), op.source ?? null)
+      for (const p of new Set([user.id, ...people])) this.sql.exec('INSERT INTO ears (timerId, userId) VALUES (?,?)', op.id, p)
+      await this.changed(op.id, user, fromDevice, people)
+      return { ok: true }
+    }
+
+    const t = this.timer(op.id)
+    // Already over: whatever was asked no longer matters.
+    if (!t) return { ok: true }
+    if (!this.canSee(t, user.id)) return refuse('missing', 'That timer is gone.')
+    const mine = this.ears(t.id).find((e) => e.userId === user.id)
+
+    switch (op.op) {
+      case 'time': {
+        // Phones may send changes late, so the last thing anyone did wins, not the last to arrive.
+        const at = Math.min(op.at, now)
+        if (at < t.changedAt - CLOCK_SKEW) return { ok: true }
+        if (op.endsAt !== undefined) {
+          if (op.endsAt <= now) return refuse('over', 'That timer already ended.')
+          if (op.endsAt - now > LONGEST) return refuse('long', 'Timers can be up to a week long.')
+          const no = quiet(op.endsAt)
+          if (no) return no
+        }
+        this.sql.exec('UPDATE timers SET total = ?, endsAt = ?, left = ?, rang = 0, changedAt = ? WHERE id = ?',
+          op.total, op.endsAt ?? null, op.endsAt === undefined ? op.left! : null, at, t.id)
+        this.sql.exec('UPDATE ears SET dismissed = 0 WHERE timerId = ?', t.id)
+        break
+      }
+      case 'label':
+        this.sql.exec('UPDATE timers SET label = ? WHERE id = ?', op.label, t.id)
+        break
+      case 'share':
+        if (t.owner !== user.id) return refuse('owner', 'Only the person who started it can change that.')
+        this.sql.exec('UPDATE timers SET shared = ? WHERE id = ?', op.shared ? 1 : 0, t.id)
+        this.bump()
+        return { ok: true }
+      case 'push': {
+        const people = await this.members(user.id, [op.person])
+        if (!people) return refuse('person', 'That person isn’t in your household.')
+        // Reading the household let other requests in, so the timer may have ended.
+        if (!this.timer(t.id)) return { ok: true }
+        this.sql.exec('INSERT INTO ears (timerId, userId) VALUES (?,?) ON CONFLICT DO UPDATE SET dismissed = 0', t.id, op.person)
+        await this.changed(t.id, user, fromDevice, people, [op.person])
+        return { ok: true }
+      }
+      case 'ring':
+        if (op.on) this.sql.exec('INSERT OR IGNORE INTO ears (timerId, userId) VALUES (?,?)', t.id, user.id)
+        else if (mine) {
+          this.sql.exec('DELETE FROM ears WHERE timerId = ? AND userId = ?', t.id, user.id)
+          // A private timer that rings for nobody would be invisible to everyone.
+          if (!t.shared && !this.ears(t.id).length) return this.end(t, user, fromDevice, [user.id])
+        }
+        await this.changed(t.id, user, fromDevice, [], [user.id])
+        return { ok: true }
+      case 'dismiss':
+        // It must be this ring: someone may have added time since.
+        if (!mine || t.endsAt === null || Math.abs(t.endsAt - op.endsAt) > 1000) return { ok: true }
+        this.sql.exec('UPDATE ears SET dismissed = 1 WHERE timerId = ? AND userId = ?', t.id, user.id)
+        if (this.ears(t.id).every((e) => e.dismissed)) return this.end(t, user, fromDevice, [user.id])
+        await this.changed(t.id, user, fromDevice, [], [user.id])
+        return { ok: true }
+      case 'cancel':
+        return this.end(t, user, fromDevice, this.ears(t.id).map((e) => e.userId))
+    }
+    await this.changed(t.id, user, fromDevice)
+    return { ok: true }
+  }
+
+  /** A phone says it has set the alarm it was sent. The code is the only proof it needs, and only good for that. */
+  receipt(code: string) {
+    this.sql.exec('UPDATE receipts SET isSet = 1 WHERE code = ?', code)
+  }
+
+  /** Why this person can't change households yet, if there is a reason. */
+  busy(user: string): boolean {
+    return this.sql.exec('SELECT 1 FROM timers WHERE owner = ?', user).toArray().length > 0
+  }
+
+  /** Someone left: other people's timers stop ringing for them. */
+  async removePerson(user: User) {
+    for (const { timerId } of this.sql.exec<Ear>('SELECT * FROM ears WHERE userId = ?', user.id).toArray()) {
+      const t = this.timer(timerId)
+      if (t) await this.act(user, null, null, { op: 'ring', id: t.id, on: false })
+    }
+  }
+
+  override async alarm() {
+    const now = Date.now()
+    for (const t of this.sql.exec<Row>('SELECT * FROM timers WHERE endsAt <= ?', now + 100).toArray()) {
+      if (!t.rang) {
+        this.sql.exec('UPDATE timers SET rang = 1 WHERE id = ?', t.id)
+        this.ctx.waitUntil(this.tell(t, this.ears(t.id).filter((e) => !e.dismissed).map((e) => e.userId), null, 'ring', 'Time’s up'))
+      } else if (t.endsAt! + RING_FOR <= now) {
+        await this.end(t, null, null, this.ears(t.id).map((e) => e.userId))
+      }
+    }
+    this.sql.exec('DELETE FROM ended WHERE at < ?', now - 24 * 60 * MINUTE)
+    await this.schedule()
+  }
+
+  private async schedule() {
+    const { at } = this.sql
+      .exec<{ at: number | null }>(`SELECT MIN(CASE WHEN rang THEN endsAt + ${RING_FOR} ELSE endsAt END) AS at FROM timers WHERE endsAt IS NOT NULL`)
+      .one()
+    if (at === null) await this.ctx.storage.deleteAlarm()
+    else await this.ctx.storage.setAlarm(at)
+  }
+
+  /** The given ids if every one is in the caller's household, else null. */
+  private async members(user: string, ids: string[]): Promise<string[] | null> {
+    const others = [...new Set(ids)].filter((id) => id !== user)
+    if (!others.length) return []
+    const { results } = await this.env.DB.prepare(
+      'SELECT user_id AS id FROM members WHERE household_id = (SELECT household_id FROM members WHERE user_id = ?)',
+    ).bind(user).all<{ id: string }>()
+    return others.every((id) => results.some((r) => r.id === id)) ? others : null
+  }
+
+  private async end(t: Row, by: User | null, fromDevice: string | null, tell: string[]): Promise<{ ok: true }> {
+    this.sql.exec('DELETE FROM timers WHERE id = ?', t.id)
+    this.sql.exec('DELETE FROM ears WHERE timerId = ?', t.id)
+    this.sql.exec('DELETE FROM receipts WHERE timerId = ?', t.id)
+    this.sql.exec('INSERT OR REPLACE INTO ended VALUES (?, ?)', t.id, Date.now())
+    this.bump()
+    await this.schedule()
+    this.ctx.waitUntil(this.tell({ ...t, endsAt: null, left: null }, tell, fromDevice, 'off', by ? `Stopped by ${by.name}` : 'Stopped'))
+    return { ok: true }
+  }
+
+  /** `loud` people are being handed the timer. `only` limits who is told; otherwise everyone it rings for. */
+  private async changed(id: string, by: User, fromDevice: string | null, loud: string[] = [], only?: string[]) {
+    this.bump()
+    await this.schedule()
+    const t = this.timer(id)!
+    const ears = this.ears(id)
+    const time = span(t.endsAt === null ? t.left! : t.endsAt - Date.now())
+    const status = t.endsAt === null ? `Paused with ${time} left` : `${time} left`
+    const who = only ?? ears.map((e) => e.userId)
+    const on = who.filter((u) => ears.some((e) => e.userId === u && !e.dismissed))
+    this.ctx.waitUntil(Promise.all([
+      this.tell(t, on.filter((u) => loud.includes(u)), fromDevice, 'handed', `From ${by.name}: ${status}`),
+      this.tell(t, on.filter((u) => !loud.includes(u)), fromDevice, 'on', status),
+      this.tell(t, who.filter((u) => !on.includes(u)), fromDevice, 'off', 'Won’t ring here'),
+    ]))
+  }
+
+  /**
+   * Pushes a timer's state to people's phones. Always a visible push, because that is what runs our extension when the
+   * app is closed; the quiet ones make no sound and don't light the screen.
+   */
+  private async tell(t: Row, people: string[], except: string | null, kind: 'on' | 'handed' | 'off' | 'ring', body: string) {
+    if (!people.length) return
+    // Taken before any waiting, so a slow push still carries the number of the change it is about.
+    const seq = this.seq()
+    const { results } = await this.env.DB.prepare(
+      `SELECT id, user_id AS userId, name, push_token AS token FROM devices
+       WHERE push_token IS NOT NULL AND user_id IN (${people.map(() => '?').join(',')})`,
+    ).bind(...people).all<Phone>()
+    await Promise.all(results.filter((d) => d.id !== except).map(async (d) => {
+      let receipt: string | undefined
+      if ((kind === 'on' || kind === 'handed') && this.timer(t.id)) {
+        receipt = `${this.ctx.id.toString()}.${crypto.randomUUID()}`
+        this.sql.exec('DELETE FROM receipts WHERE timerId = ? AND deviceId = ? AND seq < ?', t.id, d.id, seq)
+        this.sql.exec('INSERT INTO receipts (code, timerId, deviceId, userId, name, seq) VALUES (?,?,?,?,?,?)',
+          receipt, t.id, d.id, d.userId, d.name, seq)
+      }
+      const loud = kind === 'handed' || kind === 'ring'
+      const result = await push(this.env, d.token, {
+        aps: {
+          alert: { title: t.label || 'Timer', body },
+          'mutable-content': 1,
+          'content-available': 1,
+          'thread-id': 'timers',
+          ...(loud ? { sound: 'default', 'interruption-level': 'time-sensitive' } : { 'interruption-level': 'passive' }),
+        },
+        timer: { id: t.id, label: t.label, kind, endsAt: t.endsAt, left: t.left, total: t.total, seq, receipt, user: d.userId },
+      }, {
+        collapse: t.id,
+        // A late "set" is no use after the ring; a late "stop" still is, for as long as something could be ringing.
+        expires: (kind === 'off' ? Date.now() : (t.endsAt ?? Date.now() + 24 * 60 * MINUTE)) + RING_FOR,
+      })
+      if (result === 'gone')
+        await this.env.DB.prepare('UPDATE devices SET push_token = NULL WHERE id = ? AND push_token = ?').bind(d.id, d.token).run()
+    }))
+  }
+}
+
+function span(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  const [h, m] = [Math.floor(s / 3600), Math.floor((s % 3600) / 60)]
+  if (h) return m ? `${h} hr ${m} min` : `${h} hr`
+  return m ? (s % 60 ? `${m}:${String(s % 60).padStart(2, '0')}` : `${m} min`) : `${s} sec`
+}

@@ -1,0 +1,40 @@
+import Foundation
+
+/// A timer as the server describes it. Times are milliseconds, as sent.
+struct HouseTimer: Codable, Identifiable, Equatable, Sendable {
+  struct Phone: Codable, Equatable, Sendable { var name: String; var isSet: Bool }
+  struct Person: Codable, Equatable, Identifiable, Sendable {
+    var id: String
+    var dismissed: Bool
+    /// Phones it was pushed to, and whether each has set its alarm.
+    var phones: [Phone]
+  }
+
+  var id: String
+  var label: String
+  var owner: String
+  /// Everyone in the household can see it.
+  var shared: Bool
+  var total: Double
+  /// When it rings. Nil while paused.
+  var endsAt: Double?
+  /// What was left when it was paused.
+  var left: Double?
+  /// The app that made it, like "Tavshil".
+  var source: String?
+  /// It rings for me.
+  var rings: Bool
+  /// Everyone it rings for.
+  var people: [Person]
+
+  var isPaused: Bool { endsAt == nil }
+  var endDate: Date? { endsAt.map { Date(timeIntervalSince1970: $0 / 1000) } }
+  func remaining(at now: Date = .now) -> TimeInterval { max(0, endDate?.timeIntervalSince(now) ?? (left ?? 0) / 1000) }
+  func isOver(at now: Date = .now) -> Bool { endDate.map { $0 <= now } ?? false }
+  /// 1 when full, 0 when over.
+  func fraction(at now: Date = .now) -> Double { total > 0 ? min(1, remaining(at: now) * 1000 / total) : 0 }
+}
+
+extension Date {
+  var ms: Double { (timeIntervalSince1970 * 1000).rounded() }
+}

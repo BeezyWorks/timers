@@ -3,4 +3,7 @@
 <plist version="1.0"><dict>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.beezyworks.timers</string><key>CFBundleURLSchemes</key><array><string>baderechtimers</string></array></dict></array>
 <key>ITSAppUsesNonExemptEncryption</key><false/>
+<key>NSAlarmKitUsageDescription</key><string>Your timers ring as alarms, even when the phone is silent.</string>
+<key>NSSupportsLiveActivities</key><true/>
+<key>UIBackgroundModes</key><array><string>remote-notification</string></array>
 </dict></plist>

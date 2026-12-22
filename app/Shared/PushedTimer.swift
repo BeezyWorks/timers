@@ -1,0 +1,37 @@
+import Foundation
+
+/// The `timer` part of a push. The app and the extension may both act on it; the second finds it done.
+struct PushedTimer: Sendable {
+  var wish: AlarmWish
+  var kind: String
+  var seq: Int
+  var receipt: String?
+  var user: String
+
+  init?(_ userInfo: [AnyHashable: Any]) {
+    guard let t = userInfo["timer"] as? [String: Any], let id = t["id"] as? String, let kind = t["kind"] as? String,
+      let seq = t["seq"] as? Int, let user = t["user"] as? String
+    else { return nil }
+    self.kind = kind
+    self.seq = seq
+    self.user = user
+    receipt = t["receipt"] as? String
+    wish = AlarmWish(
+      id: id, label: t["label"] as? String ?? "", total: t["total"] as? Double ?? 0, endsAt: t["endsAt"] as? Double,
+      on: kind != "off")
+  }
+
+  /// Whether the push is for whoever is signed in here. After a sign-out, one may still be on its way.
+  var isForMe: Bool { UserDefaults(suiteName: AlarmBook.group)?.string(forKey: "user") == user }
+
+  /// Throws if this phone couldn't set the alarm.
+  func act() async throws {
+    // "Time's up" changes nothing. It is a second bell in case the alarm is late.
+    guard isForMe, kind != "ring" else { return }
+    let done = try await AlarmBook.apply(wish, seq: seq)
+    guard done, let receipt, let url = URL(string: "https://timers.baderech.app/v1/receipts/\(receipt)") else { return }
+    var request = URLRequest(url: url, timeoutInterval: 8)
+    request.httpMethod = "POST"
+    _ = try? await URLSession.shared.data(for: request)
+  }
+}
