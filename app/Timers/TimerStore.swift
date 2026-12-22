@@ -20,7 +20,6 @@ final class TimerStore {
       .init(label: "Rice", total: 18 * 60_000), .init(label: "Cookies", total: 12 * 60_000), .init(label: "Steak", total: 8 * 60_000),
     ]
   }
-  struct Home: Codable, Equatable, Sendable { var latitude, longitude: Double; var oneDayYomTov: Bool }
 
   private struct Snapshot: Codable, Sendable {
     /// The server's clock when it answered.
@@ -50,9 +49,6 @@ final class TimerStore {
   private(set) var isOffline = false
   private(set) var alarmsAllowed = true
 
-  // Leftovers: the location screens still use these. They go when the screens do.
-  var home: Home? { nil }
-  var hasLoaded: Bool { false }
   var isSignedIn: Bool { Account.shared.token != nil }
   /// Running, paused or ringing for me.
   var mine: [HouseTimer] { timers.filter(\.rings) }
@@ -140,8 +136,6 @@ final class TimerStore {
     keep()
     send()
   }
-
-  func setHome(_ home: Home) async throws {}
 
   // MARK: Handy for screens
 
