@@ -46,7 +46,7 @@ person; each is a normal timer they can push or share. When both apps are on a p
 ## Setup
 
 - `ios/Config/Secrets.xcconfig` (not in git) holds the Worker's host and key; see `Secrets.example.xcconfig`.
-- Worker secrets: `TEST_KEY`, `APNS_KEY` (the `.p8` text), `APNS_KEY_ID`. The key is "Timers Push" (YVFK5LN64A), saved in `~/.appstoreconnect/`.
+- Worker secrets: `TEST_KEY`, `APNS_KEY` (the `.p8` text), `APNS_KEY_ID`.
 
 ## Reading the results
 
