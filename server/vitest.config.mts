@@ -38,7 +38,13 @@ export default defineConfig(async () => ({
         outboundService: outside,
         // A stand-in accounts service: "Bearer ari" is Ari.
         serviceBindings: {
-          AUTH: (request: Request) => {
+          AUTH: async (request: Request) => {
+            // One-time code "code-ari" signs in Ari.
+            if (request.url.endsWith('/one-time-token/verify')) {
+              const { token } = (await request.json()) as { token: string }
+              if (!token.startsWith('code-')) return new Response('', { status: 400 })
+              return new Response('{}', { headers: { 'set-auth-token': token.slice(5) } })
+            }
             const id = request.headers.get('authorization')?.replace('Bearer ', '')
             if (id === 'outage') return new Response('', { status: 502 })
             if (!id || id === 'expired') return new Response('null')

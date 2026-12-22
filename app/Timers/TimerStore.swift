@@ -24,6 +24,8 @@ final class TimerStore {
   struct Quiet: Codable, Equatable, Sendable { var start, end: Double }
 
   private struct Snapshot: Codable, Sendable {
+    /// The server's clock when it answered.
+    var now = 0.0
     var seq = 0
     var timers: [HouseTimer] = []
     var home: Home?
@@ -218,7 +220,7 @@ final class TimerStore {
 
   private func take(_ fresh: Snapshot) {
     // Answers can arrive out of order.
-    guard fresh.seq >= snapshot.seq || waiting.isEmpty else { return }
+    guard fresh.now >= snapshot.now else { return }
     snapshot = fresh
     rebuild()
     keep()

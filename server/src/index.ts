@@ -1,4 +1,4 @@
-import { requireUser } from './auth'
+import { createSession, endSession, requireUser, signedInPage, startSignIn } from './auth'
 import { HttpError, type Env } from './env'
 import * as households from './households'
 import { joinPage } from './joinPage'
@@ -42,8 +42,13 @@ export default {
       await timers.receipt(env, receipt[1]).catch((e) => console.error(e))
       return new Response(null, { status: 204 })
     }
-    if (!pathname.startsWith('/v1/')) return new Response('Not found', { status: 404 })
+    const provider = /^\/sign-in\/(google|apple)$/.exec(pathname)
+    if (provider && request.method === 'GET') return startSignIn(env, provider[1])
+    if (pathname === '/signed-in') return signedInPage()
+    const session = pathname === '/session' && { POST: createSession, DELETE: endSession }[request.method]
+    if (!session && !pathname.startsWith('/v1/')) return new Response('Not found', { status: 404 })
     try {
+      if (session) return await session(request, env)
       return Response.json(await api(request, env, pathname.slice(3)), { headers: { 'cache-control': 'no-store' } })
     } catch (e) {
       if (e instanceof HttpError) return Response.json({ error: e.code, message: e.message }, { status: e.status })
