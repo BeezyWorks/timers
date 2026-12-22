@@ -173,7 +173,7 @@ final class TimerStore {
   }
 
   /// For buttons outside the app: does it, and stays awake until the server knows.
-  func fromLockScreen(_ work: (TimerStore) -> Void) async {
+  func fromLockScreen(_ work: @MainActor @Sendable (TimerStore) -> Void) async {
     work(self)
     await sending?.value
     await matching?.value
@@ -199,8 +199,8 @@ final class TimerStore {
     waiting.append(op)
     rebuild()
     // This phone first: the alarm must not wait for the network.
-    if let t = timer(op.id) { match { try? await AlarmBook.apply(t.wish, seq: nil) } }
-    else { match { try? await AlarmBook.apply(.init(id: op.id, label: "", total: 0, endsAt: nil, on: false), seq: nil) } }
+    if let t = timer(op.id) { match { _ = try? await AlarmBook.apply(t.wish, seq: nil) } }
+    else { match { _ = try? await AlarmBook.apply(.init(id: op.id, label: "", total: 0, endsAt: nil, on: false), seq: nil) } }
     keep()
     send()
   }
