@@ -233,7 +233,7 @@ struct TimerMenu: View {
       }
     }
     Section {
-      Button("Name, people and more", systemImage: "slider.horizontal.3", action: open)
+      Button(store.others.isEmpty ? "Name and more" : "Name, people and more", systemImage: "slider.horizontal.3", action: open)
       Button("Cancel timer", systemImage: "xmark", role: .destructive, action: cancel)
     }
   }

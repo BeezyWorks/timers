@@ -46,24 +46,8 @@ struct ManageView: View {
       .onChange(of: naming) { if !naming { rename(timer) } }
       .onChange(of: timer.label) { if !naming { name = timer.label } }
 
-      Section {
-        ForEach(account.me?.household.members ?? []) { row($0, timer) }
-      } header: {
-        Text("Rings for")
-      } footer: {
-        if (account.me?.household.members.count ?? 0) < 2 { Text("Invite someone from the household screen to push timers to them.") }
-      }
-
-      Section {
-        if store.isMine(timer) {
-          Toggle("Show to the household", isOn: Binding { timer.shared } set: { store.setShared(timer.id, $0) })
-        } else {
-          LabeledContent("Started by", value: store.name(timer.owner))
-        }
-        if let source = timer.source { LabeledContent("Made in", value: source) }
-      } footer: {
-        Text(timer.shared ? "Everyone at home can see it, change it or cancel it." : "Private: only the people it rings for can see it.")
-      }
+      if !store.others.isEmpty { sharing(timer) }
+      if let source = timer.source { LabeledContent("Made in", value: source) }
 
       Section {
         if !timer.label.isEmpty, !store.settings.presets.contains(where: { $0.label == timer.label && $0.total == timer.total }) {
@@ -80,6 +64,21 @@ struct ManageView: View {
     .tint(.flame)
     .listSectionSpacing(.compact)
     .confirmLeaving(timer, isPresented: $leaving)
+  }
+
+  @ViewBuilder private func sharing(_ timer: HouseTimer) -> some View {
+    Section("Rings for") {
+      ForEach(account.me?.household.members ?? []) { row($0, timer) }
+    }
+    Section {
+      if store.isMine(timer) {
+        Toggle("Show to the household", isOn: Binding { timer.shared } set: { store.setShared(timer.id, $0) })
+      } else {
+        LabeledContent("Started by", value: store.name(timer.owner))
+      }
+    } footer: {
+      Text(timer.shared ? "Everyone at home can see it, change it or cancel it." : "Private: only the people it rings for can see it.")
+    }
   }
 
   private func controls(_ timer: HouseTimer) -> some View {
@@ -146,6 +145,7 @@ struct ManageView: View {
 struct BigRing: View {
   @Environment(TimerStore.self) private var store
   var timer: HouseTimer
+  var showsPeople = false
 
   var body: some View {
     GeometryReader { space in
@@ -171,6 +171,9 @@ struct BigRing: View {
           }
           .foregroundStyle(over ? AnyShapeStyle(.black) : AnyShapeStyle(.primary))
           .padding(.horizontal, size * 0.12)
+          .overlay(alignment: .bottom) {
+            if showsPeople { Company(timer: timer, size: max(24, size * 0.09)).offset(y: size * 0.14) }
+          }
         }
       }
       .frame(width: size, height: size).frame(maxWidth: .infinity, maxHeight: .infinity)

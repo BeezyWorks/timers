@@ -1,6 +1,7 @@
 import AuthenticationServices
 import SwiftUI
 
+/// Sits in the household sheet while signed out. The app works without it.
 struct SignInView: View {
   @Environment(Account.self) private var account
   @Environment(\.webAuthenticationSession) private var browser
@@ -14,46 +15,38 @@ struct SignInView: View {
   @State private var problem: String?
 
   var body: some View {
-    ScrollView {
-      VStack(spacing: 14) {
-        Mark(size: 104)
-        Text("Timers").font(.largeTitle.bold())
-        Text(account.invite == nil
-          ? "Use the same sign-in as your other Baderech apps, so your timers find you."
-          : "Sign in to join the household you were invited to.")
-          .foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.bottom, 20)
+    VStack(spacing: 12) {
+      Text(account.invite == nil
+        ? "Sign in to have your timers on all your devices, and to ring for other people at home."
+        : "Sign in to join the household you were invited to.")
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 6)
 
-        SignInWithAppleButton(.continue) { request in
-          nonce = UUID().uuidString + UUID().uuidString
-          request.requestedScopes = [.fullName, .email]
-          request.nonce = Server.sha256Hex(nonce)
-        } onCompletion: { result in apple(result) }
-          .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
-          .frame(height: 54).clipShape(.capsule)
+      SignInWithAppleButton(.continue) { request in
+        nonce = UUID().uuidString + UUID().uuidString
+        request.requestedScopes = [.fullName, .email]
+        request.nonce = Server.sha256Hex(nonce)
+      } onCompletion: { result in apple(result) }
+        .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+        // It keeps the style it was made with.
+        .id(colorScheme)
+        .frame(height: 54).clipShape(.capsule)
 
-        Button { google() } label: { Text("Continue with Google").frame(maxWidth: .infinity) }
-          .buttonStyle(WideButton.quiet)
+      Button("Continue with Google", action: google).buttonStyle(WideButton.quiet)
 
-        if showEmail {
-          VStack(spacing: 10) {
-            TextField("Email", text: $email).textContentType(.username).keyboardType(.emailAddress)
-              .textInputAutocapitalization(.never).autocorrectionDisabled()
-            SecureField("Password", text: $password).textContentType(.password).onSubmit(withEmail)
-            Button(action: withEmail) { Text("Sign in").frame(maxWidth: .infinity) }
-              .buttonStyle(WideButton.main)
-              .disabled(email.isEmpty || password.isEmpty)
-          }
-          .textFieldStyle(.roundedBorder).padding(.top, 6)
-        } else {
-          Button("Use email instead") { withAnimation { showEmail = true } }.padding(.top, 6)
-        }
-
-        if busy { ProgressView() }
-        if let problem { Text(problem).foregroundStyle(.red).multilineTextAlignment(.center) }
+      if showEmail {
+        TextField("Email", text: $email).textContentType(.username).keyboardType(.emailAddress)
+          .textInputAutocapitalization(.never).autocorrectionDisabled().frame(minHeight: 44)
+        Divider()
+        SecureField("Password", text: $password).textContentType(.password).onSubmit(withEmail).frame(minHeight: 44)
+        Button("Sign in", action: withEmail).buttonStyle(WideButton.main).disabled(email.isEmpty || password.isEmpty)
+      } else {
+        Button("Use email instead") { withAnimation { showEmail = true } }.buttonStyle(.borderless).frame(minHeight: 44)
       }
-      .padding(28).frame(maxWidth: 420).frame(maxWidth: .infinity)
+
+      if busy { ProgressView() }
+      if let problem { Text(problem).foregroundStyle(.red) }
     }
-    .defaultScrollAnchor(.center).scrollBounceBehavior(.basedOnSize).disabled(busy).tint(.ember)
+    .padding(.vertical, 8).disabled(busy)
   }
 
   private func finish(_ token: @escaping () async throws -> String) {

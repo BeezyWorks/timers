@@ -125,9 +125,11 @@ private struct StartMenu: View {
     ForEach(store.others) { p in
       Button("Start and push to \(p.name)", systemImage: "arrow.up.forward") { store.start(label: label, seconds: seconds, people: [p.id]) }
     }
-    let shared = !store.settings.sharedByDefault
-    Button(shared ? "Start and show the household" : "Start private", systemImage: shared ? "eye" : "eye.slash") {
-      store.start(label: label, seconds: seconds, shared: shared)
+    if !store.others.isEmpty {
+      let shared = !store.settings.sharedByDefault
+      Button(shared ? "Start and show the household" : "Start private", systemImage: shared ? "eye" : "eye.slash") {
+        store.start(label: label, seconds: seconds, shared: shared)
+      }
     }
   }
 }

@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The main screen: what's ringing, what's running, and one-tap starts under your thumb.
+/// The main screen: what's ringing, what's running, and one-tap starts. A list on iPhone, big rings on iPad.
 struct TimersView: View {
   enum Sheet: Identifiable, Hashable {
     case new, household, presets, home, manage(String)
@@ -10,40 +10,29 @@ struct TimersView: View {
 
   @Environment(TimerStore.self) private var store
   @Environment(Account.self) private var account
+  @Environment(\.horizontalSizeClass) private var width
   @Environment(\.dynamicTypeSize) private var type
   @Environment(\.accessibilityReduceMotion) private var still
   @State private var sheet: Sheet?
+  /// The timer that is open: a sheet on iPhone, a column on iPad.
+  @State private var selected: String?
   /// Goes up when a timer ends, to move it to the ringing ones.
   @State private var ends = 0
 
+  /// The biggest text needs the plain list even on an iPad.
+  private var roomy: Bool { width == .regular && !type.isAccessibilitySize }
   private var ringing: [HouseTimer] { store.mine.filter { $0.isOver() } }
   private var running: [HouseTimer] { store.mine.filter { !$0.isOver() } }
 
   var body: some View {
     let _ = ends
-    NavigationStack {
-      list
-        .navigationTitle("Timers")
-        .toolbar {
-          ToolbarItem(placement: .topBarLeading) {
-            Button("Household and settings", systemImage: "person.2.fill") { sheet = .household }.tint(.primary)
-          }
-          ToolbarItem(placement: .topBarTrailing) {
-            Button { sheet = .new } label: {
-              Image(systemName: "plus").font(.system(size: 21, weight: .semibold)).foregroundStyle(.black)
-                .frame(width: 44, height: 44).background(Color.alarm, in: .circle).contentShape(.circle)
-            }
-            .buttonStyle(.plain).accessibilityLabel("New timer")
-          }
-          .sharedBackgroundVisibility(.hidden)
-        }
-    }
+    main
     .animation(still ? nil : .snappy, value: store.timers.map { "\($0.id)\($0.rings)" } + ["\(ends)"])
-    .sheet(item: $sheet) { screen($0).tint(.ember) }
-    .showsProblems(store, when: sheet == nil)
+    .sheet(item: shown) { screen($0).tint(.ember) }
+    .showsProblems(store, when: sheet == nil && (roomy || selected == nil))
     .tint(.ember)
     .sensoryFeedback(.warning, trigger: ringing.count) { $1 > $0 }
-    .onChange(of: store.timers) { if case .manage(let id) = sheet, store.timer(id) == nil { sheet = nil } }
+    .onChange(of: store.timers) { if let id = selected, store.timer(id) == nil { selected = nil } }
     // An invite link opens the household screen, which asks about joining.
     .onChange(of: account.invite, initial: true) { if account.invite != nil { sheet = .household } }
     .task(id: store.timers) {
@@ -58,13 +47,50 @@ struct TimersView: View {
     #endif
   }
 
+  private var shown: Binding<Sheet?> {
+    Binding { sheet ?? (roomy ? nil : selected.map(Sheet.manage)) } set: {
+      guard $0 == nil else { return }
+      sheet = nil
+      if !roomy { selected = nil }
+    }
+  }
+
+  private var main: some View {
+    GeometryReader { space in
+      NavigationStack {
+        Group {
+          if roomy {
+            BoardView(ringing: ringing, running: running, hasRail: space.size.width >= 900, selected: $selected) { sheet = $0 }
+          } else { list }
+        }
+        .navigationTitle("Timers").toolbarTitleDisplayMode(roomy ? .inline : .large)
+        .toolbar {
+          ToolbarItem(placement: .topBarLeading) {
+            Button(account.me == nil ? "Settings and sign-in" : "Household and settings", systemImage: "person.2.fill") { sheet = .household }.tint(.primary)
+          }
+          ToolbarItem(placement: .topBarTrailing) {
+            Button { sheet = .new } label: {
+              Image(systemName: "plus").font(.system(size: 21, weight: .semibold)).foregroundStyle(.black)
+                .frame(width: 44, height: 44).background(Color.alarm, in: .circle).contentShape(.circle)
+            }
+            .buttonStyle(.plain).accessibilityLabel("New timer")
+          }
+          .sharedBackgroundVisibility(.hidden)
+        }
+      }
+      .inspector(isPresented: Binding { roomy && selected != nil } set: { if !$0, roomy { selected = nil } }) {
+        if let selected, roomy { ManageView(id: selected, showsRing: false) { self.selected = nil }.id(selected).inspectorColumnWidth(340) }
+      }
+    }
+  }
+
   @ViewBuilder private func screen(_ which: Sheet) -> some View {
     switch which {
     case .new: NewTimerView()
     case .household: HouseholdView()
     case .presets: Closable { PresetsView() }
     case .home: Closable { HomeView() }
-    case .manage(let id): ManageView(id: id) { sheet = nil }.showsProblems(store)
+    case .manage(let id): ManageView(id: id) { selected = nil }.showsProblems(store)
     }
   }
 
@@ -72,12 +98,12 @@ struct TimersView: View {
     // The strip needs the room more than the biggest text does, so there it scrolls with the rest.
     let strip = !store.timers.isEmpty && !type.isAccessibilitySize
     return List {
-      ForEach(ringing) { t in RingingCard(timer: t) { sheet = .manage(t.id) } }
+      ForEach(ringing) { t in RingingCard(timer: t) { selected = t.id } }
         .listRowSeparator(.hidden).listRowInsets(.init(top: 6, leading: 16, bottom: 6, trailing: 16))
       Notices().listRowSeparator(.hidden).listRowInsets(.init(top: 5, leading: 16, bottom: 5, trailing: 16))
       Group {
-        ForEach(running) { t in TimerRow(timer: t) { sheet = .manage(t.id) } }
-        ForEach(store.household) { t in HouseholdRow(timer: t) { sheet = .manage(t.id) } }
+        ForEach(running) { t in TimerRow(timer: t) { selected = t.id } }
+        ForEach(store.household) { t in HouseholdRow(timer: t) { selected = t.id } }
       }
       .listRowSeparator(.hidden, edges: .top).listRowSeparator(.visible, edges: .bottom)
       .listRowInsets(.init(top: 3, leading: 16, bottom: 7, trailing: 16))
@@ -106,7 +132,7 @@ struct TimersView: View {
       case "household": sheet = .household
       case "presets": sheet = .presets
       case "home": sheet = .home
-      case "manage": sheet = (store.mine.first { !store.company($0).isEmpty } ?? store.mine.first).map { .manage($0.id) }
+      case "manage": selected = (store.mine.first { !store.company($0).isEmpty } ?? store.mine.first)?.id
       default: break
       }
     }

@@ -49,7 +49,7 @@ struct HomeView: View {
       } header: {
         Text(store.home == nil ? "Where is home?" : "Moved?")
       } footer: {
-        if store.home == nil { Text("Then a timer that would ring on Shabbos or Yom Tov won’t start, for anyone in the household.") }
+        if store.home == nil { Text("Then a timer that would ring on Shabbos or Yom Tov won’t start\(store.isSignedIn ? ", for anyone in the household" : "").") }
       }
       if let problem { Text(problem).foregroundStyle(.red) }
     }

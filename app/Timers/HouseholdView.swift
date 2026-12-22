@@ -12,81 +12,17 @@ struct HouseholdView: View {
   @State private var busy = false
 
   var body: some View {
-    @Bindable var account = account
     NavigationStack {
       List {
-        if let me = account.me {
-          Section {
-            ForEach(me.household.members) { member in
-              HStack(spacing: 12) {
-                Seat(name: member.name, state: .set, size: 32)
-                Text(member.id == me.user.id ? "\(member.name) (you)" : member.name)
-              }
-            }
-            if let invite {
-              ShareLink(item: invite.url, message: Text("Join my household in Timers. This link works once, for a week.")) {
-                Label("Send the invite", systemImage: "square.and.arrow.up")
-              }
-              LabeledContent("Or read out this code") { Text(invite.code).monospaced().textSelection(.enabled) }
-            } else {
-              Button("Invite someone", systemImage: "person.badge.plus") { run { invite = try await account.newInvite() } }
-            }
-          } header: {
-            Text("People")
-          } footer: {
-            Text("People here can push timers to each other and see the ones that aren’t private.")
-          }
-
-          Section {
-            NavigationLink { PresetsView() } label: { LabeledContent("Presets", value: "\(store.settings.presets.count)") }
-            NavigationLink { HomeView() } label: { LabeledContent("Shabbos and Yom Tov", value: store.home == nil ? "Not set" : "On") }
-            Toggle("Show new timers to the household", isOn: Binding { store.settings.sharedByDefault } set: { on in
-              var settings = store.settings
-              settings.sharedByDefault = on
-              store.save(settings)
-            })
-            .tint(.flame)
-          } header: {
-            Text("Timers")
-          } footer: {
-            Text("You can still choose for each timer.")
-          }
-
-          // iPads don't vibrate.
-          if UIDevice.current.userInterfaceIdiom == .phone {
-            Section {
-              Toggle("Vibrate only", isOn: Binding { store.vibrateOnly } set: { store.setVibrateOnly($0) }).tint(.flame)
-            } footer: {
-              Text("This phone vibrates without a sound.")
-            }
-          }
-
-          Section("Have an invite?") {
-            HStack {
-              TextField("Code", text: $code).textInputAutocapitalization(.characters).autocorrectionDisabled().monospaced()
-              Button("Join") { account.invite = Account.clean(code) }.disabled(Account.clean(code) == nil)
-            }
-          }
-
-          Section("Rings on") {
-            ForEach(me.devices) { device in
-              LabeledContent(device.id == account.deviceID ? "This \(device.name)" : device.name) {
-                if !device.canPush { Text("No push yet") }
-              }
-            }
-          }
-
-          Section {
-            if me.household.members.count > 1 { Button("Leave household", role: .destructive) { confirmLeave = true } }
-            Button("Sign out", role: .destructive) { run { await account.signOut() } }
-          }
-        }
+        if let me = account.me { people(me) } else { Section { SignInView() } }
+        timers
+        if let me = account.me { rest(me) }
         if let problem { Text(problem).foregroundStyle(.red) }
       }
-      .navigationTitle("Household").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(account.me == nil ? "Settings" : "Household").navigationBarTitleDisplayMode(.inline)
       .toolbar { CloseButton { dismiss() } }
       .disabled(busy)
-      .task { await reload() }
+      .task(id: account.me?.user.id) { await reload() }
       .refreshable { await reload() }
       .confirmationDialog("Leave this household?", isPresented: $confirmLeave, titleVisibility: .visible) {
         Button("Leave", role: .destructive) {
@@ -98,12 +34,82 @@ struct HouseholdView: View {
       } message: {
         Text("You’ll stop getting their timers. You’ll need a new invite to come back.")
       }
-      .sheet(item: $account.invite) { code in JoinView(code: code) }
+      // Waits for the sign-in, which is on this same screen.
+      .sheet(item: Binding { account.me == nil ? nil : account.invite } set: { account.invite = $0 }) { JoinView(code: $0).tint(.ember) }
       .onChange(of: account.me?.household.id) { (invite, code) = (nil, "") }
     }
   }
 
+  @ViewBuilder private func people(_ me: Me) -> some View {
+    Section {
+      ForEach(me.household.members) { member in
+        HStack(spacing: 12) {
+          Seat(name: member.name, state: .set, size: 32)
+          Text(member.id == me.user.id ? "\(member.name) (you)" : member.name)
+        }
+      }
+      if let invite {
+        ShareLink(item: invite.url, message: Text("Join my household in Timers. This link works once, for a week.")) {
+          Label("Send the invite", systemImage: "square.and.arrow.up")
+        }
+        LabeledContent("Or read out this code") { Text(invite.code).monospaced().textSelection(.enabled) }
+      } else {
+        Button("Invite someone", systemImage: "person.badge.plus") { run { invite = try await account.newInvite() } }
+      }
+    } header: {
+      Text("People")
+    } footer: {
+      Text("People here can push timers to each other and see the ones that aren’t private.")
+    }
+  }
+
+  @ViewBuilder private var timers: some View {
+    Section("Timers") {
+      NavigationLink { PresetsView() } label: { LabeledContent("Presets", value: "\(store.settings.presets.count)") }
+      NavigationLink { HomeView() } label: { LabeledContent("Shabbos and Yom Tov", value: store.home == nil ? "Not set" : "On") }
+      if !store.others.isEmpty {
+        Toggle("Show new timers to the household", isOn: Binding { store.settings.sharedByDefault } set: { on in
+          var settings = store.settings
+          settings.sharedByDefault = on
+          store.save(settings)
+        })
+        .tint(.flame)
+      }
+    }
+    // iPads don't vibrate.
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      Section {
+        Toggle("Vibrate only", isOn: Binding { store.vibrateOnly } set: { store.setVibrateOnly($0) }).tint(.flame)
+      } footer: {
+        Text("This phone vibrates without a sound.")
+      }
+    }
+  }
+
+  @ViewBuilder private func rest(_ me: Me) -> some View {
+    Section("Have an invite?") {
+      HStack {
+        TextField("Code", text: $code).textInputAutocapitalization(.characters).autocorrectionDisabled().monospaced()
+        Button("Join") { account.invite = Account.clean(code) }.disabled(Account.clean(code) == nil)
+      }
+    }
+    Section("Rings on") {
+      ForEach(me.devices) { device in
+        LabeledContent(device.id == account.deviceID ? "This \(device.name)" : device.name) {
+          if !device.canPush { Text("No push yet") }
+        }
+      }
+    }
+    Section {
+      if me.household.members.count > 1 { Button("Leave household", role: .destructive) { confirmLeave = true } }
+      Button("Sign out", role: .destructive) { run { await account.signOut() } }
+    } footer: {
+      Text("Signed out, your timers still ring on this \(UIDevice.current.model).")
+    }
+  }
+
   private func reload() async {
+    guard account.me != nil else { return problem = nil }
     do {
       try await account.refresh()
       problem = nil
