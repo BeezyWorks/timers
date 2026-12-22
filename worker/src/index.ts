@@ -130,7 +130,7 @@ export class Household extends DurableObject<Env> {
         str(body.deviceId, 'deviceId'), String(body.detail ?? ''), Number(body.at) || Date.now())
     } else if (route === 'POST /reset') {
       this.sql.exec('DELETE FROM timers; DELETE FROM targets; DELETE FROM events;')
-      if (body.devices) this.sql.exec('DELETE FROM devices')
+      if (body.smoke) this.sql.exec("DELETE FROM devices WHERE id LIKE 'smoke-%'")
       await this.schedule()
     } else return new Response('not found', { status: 404 })
     return Response.json(this.state())

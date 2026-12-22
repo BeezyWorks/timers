@@ -16,6 +16,14 @@ real phones before the real app is designed:
 - New timers are private by default; the default can be changed.
 - Nothing rings on Shabbos or Yom Tov: a timer that would end then is refused. (Not in the test app.)
 
+## If this is published
+
+- Anyone can host their own timer server, and other apps use it through a documented protocol. Baderech accounts sign in.
+- Other apps (Tavshil first) create, change and cancel timers; each is a normal timer its owner can push or share.
+- An app gets its own limited token for one server. Never send a Baderech session token to a server: whoever runs
+  it could use the whole account.
+- Only our Apple key can push to our iPhone app, so self-hosted servers need a small push relay that we run.
+
 ## Layout
 
 - `worker/`: Cloudflare Worker `timers-test`, one Durable Object. `node smoke.mjs` checks the live rules.
@@ -25,7 +33,7 @@ real phones before the real app is designed:
 ## Setup
 
 - `ios/Config/Secrets.xcconfig` (not in git) holds the Worker's host and key; see `Secrets.example.xcconfig`.
-- Worker secrets: `TEST_KEY`, `APNS_KEY` (the `.p8` text), `APNS_KEY_ID`.
+- Worker secrets: `TEST_KEY`, `APNS_KEY` (the `.p8` text), `APNS_KEY_ID`. The key is "Timers Push" (YVFK5LN64A), saved in `~/.appstoreconnect/`.
 
 ## Reading the results
 
