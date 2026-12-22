@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "timers-test",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-22",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "durable_objects": { "bindings": [{ "name": "HOUSEHOLD", "class_name": "Household" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Household"] }],
+  // Secrets: TEST_KEY (what the app sends), APNS_KEY (the .p8 text), APNS_KEY_ID.
+  "vars": { "APNS_TEAM_ID": "AB366ZP245", "APNS_TOPIC": "com.beezyworks.timerstest" }
+}

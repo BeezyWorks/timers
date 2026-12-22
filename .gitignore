@@ -1,0 +1,8 @@
+node_modules/
+.wrangler/
+.dev.vars
+*.p8
+ios/Config/Secrets.xcconfig
+ios/build/
+xcuserdata/
+.DS_Store
