@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "timers",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-22",
+  "routes": [{ "pattern": "timers.baderech.app", "custom_domain": true }],
+  "observability": { "enabled": true },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "timers", "database_id": "60691eb5-0d61-4503-b863-9f368af9d59e", "migrations_dir": "migrations" }
+  ],
+  // Sign-in is checked against the Baderech accounts Worker.
+  "services": [{ "binding": "AUTH", "service": "beezyworks-accounts" }],
+  "vars": { "AUTH_URL": "https://auth.baderech.app", "PUBLIC_URL": "https://timers.baderech.app", "APPLE_APP_ID": "AB366ZP245.com.beezyworks.timers" }
+}

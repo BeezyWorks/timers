@@ -6,3 +6,4 @@ ios/Config/Secrets.xcconfig
 ios/build/
 xcuserdata/
 .DS_Store
+app/build/

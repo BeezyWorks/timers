@@ -1,7 +1,23 @@
 # Timers
 
-Shared, named timers for one household. Right now this repo holds only a **test app** that answers four questions on
-real phones before the real app is designed:
+Shared, named timers for one household.
+
+- `server/`: the Worker at `timers.baderech.app` (D1). Baderech sign-in, households, invites, devices. Timers come next.
+  `pnpm test`, then `pnpm deploy:prod`.
+- `app/`: the iPhone app, native SwiftUI. `gen.py` writes the Xcode project.
+
+Sign-in needs the accounts Worker to list `baderechtimers://`, `https://timers.baderech.app` and
+`com.beezyworks.timers`. That change is on the `timers-app` branch of BeezyWorksAccounts, based on `origin/main`.
+
+Still to come: timers, quick access and the watch, Tavshil, the frame, and a portal linked from roburt for managing
+timers from a Mac. A browser is never a device, so timers don't ring there. Before publishing: account deletion has to
+reach this server too, as it does for Tavshil.
+
+## The test app
+
+`ios/` and `worker/` answer four questions on real phones. 3 and 4 passed on 2026-12-22 (iOS 27.3, phone locked): a
+push set the alarm in about a second, and another stopped it while it rang.
+
 
 1. Does "Hey Siri, set a 5 minute timer" reach this app instead of Clock?
 2. Does a locked phone ring on time, over 20 timers?
@@ -16,17 +32,14 @@ real phones before the real app is designed:
 - New timers are private by default; the default can be changed.
 - Nothing rings on Shabbos or Yom Tov: a timer that would end then is refused. (Not in the test app.)
 
-## If this is published
+## Other apps
 
-- Anyone can host their own timer server, and other apps use it through a documented protocol. Baderech accounts sign in.
-- Other apps (Tavshil first) create, change and cancel timers; each is a normal timer its owner can push or share.
-- An app gets its own limited token for one server. Never send a Baderech session token to a server: whoever runs
-  it could use the whole account.
-- Only our Apple key can push to our iPhone app, so self-hosted servers need a small push relay that we run.
+One server, on Cloudflare; no self-hosting for now. Tavshil will create, change and cancel timers as the signed-in
+person; each is a normal timer they can push or share. When both apps are on a phone, only Timers rings.
 
 ## Layout
 
-- `worker/`: Cloudflare Worker `timers-test`, one Durable Object. `node smoke.mjs` checks the live rules.
+- `worker/`: test Cloudflare Worker `timers-test`, one Durable Object. `node smoke.mjs` checks the live rules.
 - `ios/`: the test app. `App`, `PushService` (notification extension), `TimerActivity` (lock screen), `Shared`.
   `gen.py` writes the Xcode project. `simpush.sh` sends a simulated push (it does not start the extension).
 
