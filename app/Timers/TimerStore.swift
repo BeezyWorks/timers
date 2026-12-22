@@ -175,7 +175,7 @@ final class TimerStore {
   }
 
   /// For buttons outside the app: does it, and stays awake until the server knows.
-  func fromLockScreen(_ work: @MainActor @Sendable (TimerStore) -> Void) async {
+  func fromLockScreen(_ work: @MainActor (TimerStore) -> Void) async {
     work(self)
     await sending?.value
     await matching?.value
