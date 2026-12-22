@@ -53,7 +53,10 @@ final class TimerStore {
   private(set) var isOffline = false
   private(set) var alarmsAllowed = true
 
+  /// Nil if the household hasn't said where it lives, but also before `hasLoaded`.
   var home: Home? { snapshot.home }
+  /// The server has answered at least once, now or on an earlier day.
+  var hasLoaded: Bool { snapshot.now > 0 }
   /// Running, paused or ringing for me.
   var mine: [HouseTimer] { timers.filter(\.rings) }
   /// Other people's, which I can see but don't ring here. A finished one is of no interest.
@@ -321,7 +324,7 @@ final class TimerStore {
       }
       let dina = HouseTimer.Person(id: "dina", dismissed: false, phones: [.init(name: "iPhone", isSet: true)])
       let ringing = ProcessInfo.processInfo.arguments.contains("-ringing")
-      snapshot = Snapshot(timers: [
+      snapshot = Snapshot(now: 1, timers: [
         t("Veggies", 20, left: ringing ? -0.1 : 13.4, with: [dina]), t("Rice", 18, left: 4.2, source: "Tavshil"), t("", 45, left: 31.5),
         t("Dough", 90, left: 62, paused: true, shared: true),
         t("Video games", 20, left: 8.7, owner: "dina", shared: true, rings: false, with: [dina]),
