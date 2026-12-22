@@ -1,7 +1,10 @@
 import SwiftUI
+import UIKit
 
 struct HouseholdView: View {
   @Environment(Account.self) private var account
+  @Environment(TimerStore.self) private var store
+  @Environment(\.dismiss) private var dismiss
   @State private var invite: Invite?
   @State private var code = ""
   @State private var problem: String?
@@ -15,7 +18,10 @@ struct HouseholdView: View {
         if let me = account.me {
           Section {
             ForEach(me.household.members) { member in
-              Label(member.id == me.user.id ? "\(member.name) (you)" : member.name, systemImage: "person.fill")
+              HStack(spacing: 12) {
+                Seat(name: member.name, state: .set, size: 32)
+                Text(member.id == me.user.id ? "\(member.name) (you)" : member.name)
+              }
             }
             if let invite {
               ShareLink(item: invite.url, message: Text("Join my household in Timers. This link works once, for a week.")) {
@@ -26,9 +32,33 @@ struct HouseholdView: View {
               Button("Invite someone", systemImage: "person.badge.plus") { run { invite = try await account.newInvite() } }
             }
           } header: {
-            Text("Household")
+            Text("People")
           } footer: {
             Text("People here can push timers to each other and see the ones that aren’t private.")
+          }
+
+          Section {
+            NavigationLink { PresetsView() } label: { LabeledContent("Presets", value: "\(store.settings.presets.count)") }
+            NavigationLink { HomeView() } label: { LabeledContent("Shabbos and Yom Tov", value: store.home == nil ? "Not set" : "On") }
+            Toggle("Show new timers to the household", isOn: Binding { store.settings.sharedByDefault } set: { on in
+              var settings = store.settings
+              settings.sharedByDefault = on
+              store.save(settings)
+            })
+            .tint(.flame)
+          } header: {
+            Text("Timers")
+          } footer: {
+            Text("You can still choose for each timer.")
+          }
+
+          // iPads don't vibrate.
+          if UIDevice.current.userInterfaceIdiom == .phone {
+            Section {
+              Toggle("Vibrate only", isOn: Binding { store.vibrateOnly } set: { store.setVibrateOnly($0) }).tint(.flame)
+            } footer: {
+              Text("This phone vibrates without a sound.")
+            }
           }
 
           Section("Have an invite?") {
@@ -53,7 +83,8 @@ struct HouseholdView: View {
         }
         if let problem { Text(problem).foregroundStyle(.red) }
       }
-      .navigationTitle("Timers")
+      .navigationTitle("Household").navigationBarTitleDisplayMode(.inline)
+      .toolbar { CloseButton { dismiss() } }
       .disabled(busy)
       .task { await reload() }
       .refreshable { await reload() }
@@ -104,7 +135,7 @@ struct JoinView: View {
 
   var body: some View {
     VStack(spacing: 16) {
-      Image(systemName: "house.fill").font(.largeTitle).foregroundStyle(.tint).accessibilityHidden(true)
+      Mark(size: 72)
       if let preview {
         if preview.alreadyMember {
           Text("You’re already in this household.").font(.title2.bold())
@@ -114,7 +145,7 @@ struct JoinView: View {
             Text("You’ll leave your household with \(preview.leaving.formatted(.list(type: .and))).").foregroundStyle(.secondary)
           }
           Button { join() } label: { Text("Join").frame(maxWidth: .infinity) }
-            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large).disabled(busy)
+            .buttonStyle(WideButton.main).disabled(busy)
         }
       } else if problem == nil {
         ProgressView()
@@ -123,7 +154,7 @@ struct JoinView: View {
       Button(preview?.alreadyMember == false ? "Not now" : "Close") { dismiss() }
     }
     .multilineTextAlignment(.center).padding(28).frame(maxWidth: 420)
-    .presentationDetents([.medium])
+    .presentationDetents([.medium, .large])
     .task {
       do { preview = try await account.preview(code) } catch { problem = error.localizedDescription }
     }

@@ -16,8 +16,7 @@ struct SignInView: View {
   var body: some View {
     ScrollView {
       VStack(spacing: 14) {
-        Image(systemName: "timer").font(.system(size: 64, weight: .medium)).foregroundStyle(.tint)
-          .accessibilityHidden(true)
+        Mark(size: 104)
         Text("Timers").font(.largeTitle.bold())
         Text(account.invite == nil
           ? "Use the same sign-in as your other Baderech apps, so your timers find you."
@@ -30,10 +29,10 @@ struct SignInView: View {
           request.nonce = Server.sha256Hex(nonce)
         } onCompletion: { result in apple(result) }
           .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
-          .frame(height: 50).clipShape(.capsule)
+          .frame(height: 54).clipShape(.capsule)
 
         Button { google() } label: { Text("Continue with Google").frame(maxWidth: .infinity) }
-          .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.extraLarge)
+          .buttonStyle(WideButton.quiet)
 
         if showEmail {
           VStack(spacing: 10) {
@@ -41,7 +40,7 @@ struct SignInView: View {
               .textInputAutocapitalization(.never).autocorrectionDisabled()
             SecureField("Password", text: $password).textContentType(.password).onSubmit(withEmail)
             Button(action: withEmail) { Text("Sign in").frame(maxWidth: .infinity) }
-              .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
+              .buttonStyle(WideButton.main)
               .disabled(email.isEmpty || password.isEmpty)
           }
           .textFieldStyle(.roundedBorder).padding(.top, 6)
@@ -54,7 +53,7 @@ struct SignInView: View {
       }
       .padding(28).frame(maxWidth: 420).frame(maxWidth: .infinity)
     }
-    .defaultScrollAnchor(.center).scrollBounceBehavior(.basedOnSize).disabled(busy)
+    .defaultScrollAnchor(.center).scrollBounceBehavior(.basedOnSize).disabled(busy).tint(.ember)
   }
 
   private func finish(_ token: @escaping () async throws -> String) {

@@ -7,3 +7,4 @@ ios/build/
 xcuserdata/
 .DS_Store
 app/build/
+app/build-ui/
