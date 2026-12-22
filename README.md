@@ -34,7 +34,6 @@ push set the alarm in about a second, and another stopped it while it rang.
 - Dismissing a ring silences all of that person's devices. Other subscribers keep ringing.
 - Handing a timer to someone does not unsubscribe you.
 - New timers are private by default; the default can be changed.
-- Nothing rings on Shabbos or Yom Tov: a timer that would end then is refused. (Not in the test app.)
 
 ## Other apps
 

@@ -1,51 +1,19 @@
 import type { User } from './auth'
 import { HttpError, type Env } from './env'
 import { householdOf } from './households'
-import { quietTimes, type Home } from './quiet'
 import type { Op } from './timerBox'
 
 const box = (env: Env, household: string) => env.TIMERS.get(env.TIMERS.idFromName(household))
 
-async function homeOf(env: Env, household: string): Promise<Home | null> {
-  const h = await env.DB.prepare('SELECT latitude, longitude, one_day_yom_tov AS oneDay FROM households WHERE id = ?')
-    .bind(household).first<{ latitude: number | null; longitude: number | null; oneDay: number }>()
-  return h?.latitude == null || h.longitude == null
-    ? null : { latitude: h.latitude, longitude: h.longitude, oneDayYomTov: Boolean(h.oneDay) }
-}
-
-/** The timers, plus when nothing may ring, so a phone can refuse a timer with no signal. */
 export async function list(env: Env, user: User) {
-  const household = await householdOf(env, user)
-  const [snapshot, home] = await Promise.all([box(env, household).snapshot(user.id), homeOf(env, household)])
-  return { ...snapshot, home, quiet: home ? quietTimes(home, Date.now()) : [] }
+  return box(env, await householdOf(env, user)).snapshot(user.id)
 }
 
 export async function act(env: Env, user: User, device: string | null, body: unknown) {
   const op = parseOp(body)
   const household = await householdOf(env, user)
-  const result = await box(env, household).act(user, device, await homeOf(env, household), op)
+  const result = await box(env, household).act(user, device, op)
   if ('refused' in result) throw new HttpError(409, result.refused, result.message)
-  return list(env, user)
-}
-
-function parseHome(body: Record<string, unknown>): Home {
-  const [latitude, longitude] = [Number(body.latitude), Number(body.longitude)]
-  if (typeof body.latitude !== 'number' || typeof body.longitude !== 'number' || !(Math.abs(latitude) <= 66) || !(Math.abs(longitude) <= 180))
-    throw new HttpError(400, 'bad_place', 'That location could not be used.')
-  const round = (n: number) => Math.round(n * 100) / 100
-  return { latitude: round(latitude), longitude: round(longitude), oneDayYomTov: body.oneDayYomTov === true }
-}
-
-/** For a phone that isn't signed in. Nothing is kept. */
-export function quietFor(body: Record<string, unknown>) {
-  const home = parseHome(body)
-  return { home, quiet: quietTimes(home, Date.now()) }
-}
-
-export async function setHome(env: Env, user: User, body: Record<string, unknown>) {
-  const home = parseHome(body)
-  await env.DB.prepare('UPDATE households SET latitude = ?, longitude = ?, one_day_yom_tov = ? WHERE id = ?')
-    .bind(home.latitude, home.longitude, home.oneDayYomTov ? 1 : 0, await householdOf(env, user)).run()
   return list(env, user)
 }
 

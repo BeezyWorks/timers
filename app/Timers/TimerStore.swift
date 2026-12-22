@@ -21,15 +21,12 @@ final class TimerStore {
     ]
   }
   struct Home: Codable, Equatable, Sendable { var latitude, longitude: Double; var oneDayYomTov: Bool }
-  struct Quiet: Codable, Equatable, Sendable { var start, end: Double }
 
   private struct Snapshot: Codable, Sendable {
     /// The server's clock when it answered.
     var now = 0.0
     var seq = 0
     var timers: [HouseTimer] = []
-    var home: Home?
-    var quiet: [Quiet] = []
   }
   /// One change, exactly as the server takes it.
   private struct Op: Codable, Sendable {
@@ -53,10 +50,9 @@ final class TimerStore {
   private(set) var isOffline = false
   private(set) var alarmsAllowed = true
 
-  /// Nil if the household hasn't said where it lives, but also before `hasLoaded`.
-  var home: Home? { snapshot.home }
-  /// The server has answered at least once, now or on an earlier day.
-  var hasLoaded: Bool { !isSignedIn || snapshot.now > 0 }
+  // Leftovers: the location screens still use these. They go when the screens do.
+  var home: Home? { nil }
+  var hasLoaded: Bool { false }
   var isSignedIn: Bool { Account.shared.token != nil }
   /// Running, paused or ringing for me.
   var mine: [HouseTimer] { timers.filter(\.rings) }
@@ -83,7 +79,7 @@ final class TimerStore {
   @discardableResult
   func start(label: String = "", seconds: TimeInterval, shared: Bool? = nil, people: [String] = []) -> String? {
     let ends = Date.now.addingTimeInterval(seconds)
-    guard seconds >= 1, allowed(ends) else { return nil }
+    guard seconds >= 1 else { return nil }
     let id = UUID().uuidString
     change(Op(op: "start", id: id, label: label, total: seconds * 1000, endsAt: ends.ms, shared: shared ?? settings.sharedByDefault, people: people))
     return id
@@ -99,7 +95,6 @@ final class TimerStore {
   func resume(_ id: String) {
     guard let t = timer(id), t.isPaused else { return }
     let ends = Date.now.addingTimeInterval(t.remaining())
-    guard allowed(ends) else { return }
     change(Op(op: "time", id: id, total: t.total, endsAt: ends.ms))
   }
 
@@ -110,7 +105,6 @@ final class TimerStore {
     let total = t.isOver() ? left * 1000 : max(t.total + seconds * 1000, left * 1000)
     if t.isPaused { return change(Op(op: "time", id: id, total: total, left: left * 1000)) }
     let ends = Date.now.addingTimeInterval(left)
-    guard allowed(ends) else { return }
     change(Op(op: "time", id: id, total: total, endsAt: ends.ms))
   }
 
@@ -147,11 +141,7 @@ final class TimerStore {
     send()
   }
 
-  func setHome(_ home: Home) async throws {
-    if demo { return snapshot.home = home }
-    guard let token = Account.shared.token else { return try await loadQuiet(home) }
-    take(try await Server.call("PUT", "household/home", token: token, body: home))
-  }
+  func setHome(_ home: Home) async throws {}
 
   // MARK: Handy for screens
 
@@ -169,6 +159,8 @@ final class TimerStore {
   func keepFresh() async {
     guard !demo else { return }
     alarmsAllowed = await AlarmBook.authorize()
+    // In case the app was closed before an alarm was set.
+    if !isSignedIn { matchAlone() }
     if !settingsWaiting, let token = Account.shared.token {
       struct Answer: Decodable, Sendable { var settings: Settings? }
       let answer: Answer? = try? await Server.call("GET", "settings", token: token)
@@ -201,7 +193,7 @@ final class TimerStore {
     guard !demo, let token = Account.shared.token else { return }
     let (local, mine) = (snapshot, settings)
     let hadChanges = settingsWaiting
-    snapshot = Snapshot(quiet: local.quiet)
+    snapshot = Snapshot()
     settingsWaiting = false
     waiting = local.timers.filter { !$0.isOver() }.flatMap { t -> [Op] in
       let ends = t.endsAt ?? Date.now.addingTimeInterval(t.remaining()).ms
@@ -222,7 +214,6 @@ final class TimerStore {
         } else { save(mine) }
       }
       await refresh()
-      if snapshot.now > 0, snapshot.home == nil, let home = local.home { try? await setHome(home) }
     }
   }
 
@@ -237,7 +228,7 @@ final class TimerStore {
       return t
     }
     settings.sharedByDefault = false
-    (snapshot, waiting, settingsWaiting) = (Snapshot(timers: kept, home: snapshot.home, quiet: snapshot.quiet), [], false)
+    (snapshot, waiting, settingsWaiting) = (Snapshot(timers: kept), [], false)
     rebuild()
     keep()
     matchAlone()
@@ -245,7 +236,7 @@ final class TimerStore {
 
   // MARK: Signed out
 
-  /// Drops rings nobody answered for an hour, as the server does, and keeps the Shabbos times from running out.
+  /// Drops rings nobody answered for an hour, as the server does.
   private func refreshAlone() async {
     let old = Date.now.ms - 3_600_000
     if snapshot.timers.contains(where: { ($0.endsAt ?? .infinity) < old }) {
@@ -254,17 +245,6 @@ final class TimerStore {
       keep()
       matchAlone()
     }
-    // The server sends 45 days of them.
-    if let home, (snapshot.quiet.last?.end ?? 0) < Date.now.ms + 20 * 86_400_000 { try? await loadQuiet(home) }
-  }
-
-  /// Working out the times needs a place but not a person.
-  private func loadQuiet(_ home: Home) async throws {
-    struct Answer: Decodable, Sendable { var home: Home; var quiet: [Quiet] }
-    let answer: Answer = try await Server.call("POST", "quiet", token: nil, body: home)
-    guard !isSignedIn else { return }
-    (snapshot.home, snapshot.quiet) = (answer.home, answer.quiet)
-    keep()
   }
 
   private func matchAlone() {
@@ -280,20 +260,27 @@ final class TimerStore {
       others: t.people.contains { $0.id != myID && !$0.dismissed })
   }
 
-  private func allowed(_ ends: Date) -> Bool {
-    let quiet = snapshot.quiet.contains { ends.ms >= $0.start && ends.ms < $0.end }
-    if quiet { problem = "That would ring on Shabbos or Yom Tov." }
-    return !quiet
-  }
-
   private func change(_ op: Op) {
     if isSignedIn || demo { waiting.append(op) } else { Self.apply(op, to: &snapshot.timers, me: myID) }
     rebuild()
     // This phone first: the alarm must not wait for the network.
-    if let wish = timer(op.id).map(wish) { match { _ = try? await AlarmBook.apply(wish, seq: nil) } }
+    if let wish = timer(op.id).map(wish) {
+      match { [weak self] in
+        do { _ = try await AlarmBook.apply(wish, seq: nil) } catch { await self?.alarmFailed(error) }
+      }
+    }
     else { match { _ = try? await AlarmBook.apply(.init(id: op.id, label: "", total: 0, endsAt: nil, on: false), seq: nil) } }
     keep()
     send()
+  }
+
+  /// A timer that can't ring must never look like one that will.
+  private func alarmFailed(_ error: any Error) async {
+    alarmsAllowed = await AlarmBook.authorize()
+    print("alarm not set:", error)
+    problem = alarmsAllowed
+      ? "iOS didn’t set that alarm, so it won’t ring here. (\(error.localizedDescription))"
+      : "Timers isn’t allowed to set alarms, so it won’t ring here. Turn on Alarms for Timers in Settings."
   }
 
   private var matching: Task<Void, Never>?

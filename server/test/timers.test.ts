@@ -163,27 +163,6 @@ it('pushes when time is up, then gives up on a ring nobody answers', async () =>
   expect(brief(await pushes(3))).toEqual(['a1 off', 'a2 off', 'd1 off'])
 })
 
-it('refuses anything that would ring on Shabbos, however it is asked', async () => {
-  await call('ari', 'PUT', '/household/home', { latitude: 41.8781, longitude: -87.6298, oneDayYomTov: false })
-  const { body } = await call('ari', 'GET', '/timers')
-  expect(body.home).toEqual({ latitude: 41.88, longitude: -87.63, oneDayYomTov: false })
-  const inside = body.quiet.find((q: any) => q.start > Date.now()).start + 60 * MIN
-  expect((await op('ari', start({ endsAt: inside, total: inside - Date.now() }))).body.error).toBe('quiet')
-  const t = start({ endsAt: Date.now() + 1000 })
-  if (!body.quiet.some((q: any) => q.start <= t.endsAt && q.end > t.endsAt)) {
-    await op('ari', t)
-    expect((await op('ari', { op: 'time', id: t.id, at: Date.now(), total: 1000, endsAt: inside })).body.error).toBe('quiet')
-  }
-})
-
-it('works out Shabbos for someone who is not signed in', async () => {
-  const ask = (body: object) => SELF.fetch('https://timers.test/v1/quiet', { method: 'POST', body: JSON.stringify(body) })
-  const { home, quiet } = (await (await ask({ latitude: 41.8781, longitude: -87.6298, oneDayYomTov: false })).json()) as any
-  expect(home.latitude).toBe(41.88)
-  expect(quiet.length).toBeGreaterThan(4)
-  expect((await ask({ latitude: 'x' })).status).toBe(400)
-})
-
 it('finds development phones and forgets dead ones', async () => {
   await call('ari', 'PUT', `/devices/${device.a1}`, { name: 'a1', platform: 'ios', pushToken: 'dev1' })
   await call('ari', 'PUT', `/devices/${device.a2}`, { name: 'a2', platform: 'ios', pushToken: 'dead1' })

@@ -9,13 +9,11 @@ export { TimerBox } from './timerBox'
 async function api(request: Request, env: Env, path: string): Promise<unknown> {
   const route = `${request.method} ${path}`
   const json = async () => ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>
-  if (route === 'POST /quiet') return timers.quietFor(await json())
   const user = await requireUser(request, env)
   if (route === 'GET /timers') return timers.list(env, user)
   if (route === 'POST /timers') return timers.act(env, user, request.headers.get('x-device'), await json())
   if (route === 'GET /settings') return { settings: await timers.getSettings(env, user) }
   if (route === 'PUT /settings') return { settings: await timers.putSettings(env, user, await json()) }
-  if (route === 'PUT /household/home') return timers.setHome(env, user, await json())
   if (route === 'GET /me') return households.me(env, user)
   if (route === 'POST /invites') return households.createInvite(env, user)
   if (route === 'POST /household/leave') return households.leaveHousehold(env, user)

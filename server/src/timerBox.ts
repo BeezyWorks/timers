@@ -3,7 +3,6 @@ import { DurableObject } from 'cloudflare:workers'
 import { push } from './apns'
 import type { User } from './auth'
 import type { Env } from './env'
-import { quietTimes, type Home } from './quiet'
 
 const MINUTE = 60_000
 /** A ring nobody answers is dropped after this. */
@@ -97,20 +96,14 @@ export class TimerBox extends DurableObject<Env> {
     }
   }
 
-  async act(user: User, fromDevice: string | null, home: Home | null, op: Op): Promise<Refusal | { ok: true }> {
+  async act(user: User, fromDevice: string | null, op: Op): Promise<Refusal | { ok: true }> {
     const now = Date.now()
-    const quiet = (endsAt: number) =>
-      home && quietTimes(home, now, 8).some((q) => endsAt >= q.start && endsAt < q.end)
-        ? refuse('quiet', 'That would ring on Shabbos or Yom Tov.') : null
-
     if (op.op === 'start') {
       // A retry of one that arrived, even if it has ended since, must not start it again.
       const known = this.timer(op.id) || this.sql.exec('SELECT 1 FROM ended WHERE id = ?', op.id).toArray().length
       if (known) return { ok: true }
       if (op.endsAt <= now) return refuse('over', 'That timer already ended.')
       if (op.endsAt - now > LONGEST) return refuse('long', 'Timers can be up to a week long.')
-      const no = quiet(op.endsAt)
-      if (no) return no
       const people = await this.members(user.id, op.people ?? [])
       if (!people) return refuse('person', 'That person isn’t in your household.')
       this.sql.exec('INSERT INTO timers (id, label, owner, shared, total, endsAt, changedAt, source) VALUES (?,?,?,?,?,?,?,?)',
@@ -134,8 +127,6 @@ export class TimerBox extends DurableObject<Env> {
         if (op.endsAt !== undefined) {
           if (op.endsAt <= now) return refuse('over', 'That timer already ended.')
           if (op.endsAt - now > LONGEST) return refuse('long', 'Timers can be up to a week long.')
-          const no = quiet(op.endsAt)
-          if (no) return no
         }
         this.sql.exec('UPDATE timers SET total = ?, endsAt = ?, left = ?, rang = 0, changedAt = ? WHERE id = ?',
           op.total, op.endsAt ?? null, op.endsAt === undefined ? op.left! : null, at, t.id)
@@ -197,7 +188,7 @@ export class TimerBox extends DurableObject<Env> {
   async removePerson(user: User) {
     for (const { timerId } of this.sql.exec<Ear>('SELECT * FROM ears WHERE userId = ?', user.id).toArray()) {
       const t = this.timer(timerId)
-      if (t) await this.act(user, null, null, { op: 'ring', id: t.id, on: false })
+      if (t) await this.act(user, null, { op: 'ring', id: t.id, on: false })
     }
   }
 

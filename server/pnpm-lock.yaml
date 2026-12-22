@@ -7,13 +7,6 @@ settings:
 importers:
 
   .:
-    dependencies:
-      '@hebcal/core':
-        specifier: 6.17.1
-        version: 6.17.1
-      suncalc:
-        specifier: 1.9.0
-        version: 1.9.0
     devDependencies:
       '@cloudflare/vitest-pool-workers':
         specifier: 0.23.0
@@ -21,9 +14,6 @@ importers:
       '@cloudflare/workers-types':
         specifier: 5.20261103.1
         version: 5.20261103.1
-      '@types/suncalc':
-        specifier: 1.9.2
-        version: 1.9.2
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -447,17 +437,6 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
-
-  '@hebcal/core@6.17.1':
-    resolution: {integrity: sha512-M/Cez/pU18kfGtQdsaeF4K5LM5pasQz5vute1Bm1DE/hAU3+TZFzYS79XIJxycu63SraY7buYLUQnbTP2YSdnA==}
-    engines: {node: '>= 22'}
-
-  '@hebcal/hdate@0.23.3':
-    resolution: {integrity: sha512-bTxDuC5DqTn0oXZGCh38oP24+9l3vSezo7CwQ6royERhYrWJS6+BKwTFCdqJpMOXgVj8dtdrqzqMtAQ6i98myg==}
-
-  '@hebcal/noaa@0.12.4':
-    resolution: {integrity: sha512-M7bkeWUP54+h34OMlkyuu0ZuUV9URnEbG9dxakeA1totMhvIvHrVEVzKznmpykMbKkystC4C3BDg1fG7Qfl2pA==}
-    engines: {node: '>=18'}
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -924,9 +903,6 @@ packages:
   '@types/estree@1.0.11':
     resolution: {integrity: sha512-YBdNe5JcjYR0sPhJW1QIeRCmI11YhYvaRuGCs9+WCeTTb+Yhb2BE2XMe5/wAqF10FK5g3+q1PDhQABfT7aX0gg==}
 
-  '@types/suncalc@1.9.2':
-    resolution: {integrity: sha512-ATAGBHHfA1TlE2tjfidLyTcysjoT2JHHEAmWRULh73SU9UTn++j5fqHEW16X6Y/2Li87jEQXzgu4R/OOdlDqzw==}
-
   '@vitest/expect@4.1.12':
     resolution: {integrity: sha512-vFlTt+YEu9WBpNjdGayNmlMVzrWPi1+sv853/7t2FU7hpO5gAFBKHzQmkCq5Xjpr+evegF2994LQT3hF3mRlqQ==}
 
@@ -1139,10 +1115,6 @@ packages:
     resolution: {integrity: sha512-BcO2AITrmcLMT9E6ePMePF2b8zIO3bDQrwcojnCZFncJ0V5cdITS09TOST7mj1wm/lCCMPmwkYUX3kY5zdLifA==}
     engines: {node: ^10 || ^12 || >=14}
 
-  quick-lru@8.0.0:
-    resolution: {integrity: sha512-wuV1TowawrTfnwGvYbjYE1vwKAO0yO0rcEgHz0y9/Lz+v79WqQtRLLpLYYCZJY/tacCb9zVDMDJCJ04DKVZgfg==}
-    engines: {node: '>=22'}
-
   rolldown@1.5.1:
     resolution: {integrity: sha512-KWyt0TfYKmhdnGQk1+fXT2KWrH6bwdBL3hbUk4or2hA5NO3pVaKSY4905CwzntZi1pXIp9tcKNazviqlm0JAwQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -1179,21 +1151,9 @@ packages:
   std-env@4.3.0:
     resolution: {integrity: sha512-OtU/EgQ1kIm5KwqQpBC6ZEMXrZRui11w8zgfTWp8cdO9B8OaPsbA8bTHO2P+HNo1VlUTGMVBwPhydu6poeXiag==}
 
-  suncalc@1.9.0:
-    resolution: {integrity: sha512-vMJ8Byp1uIPoj+wb9c1AdK4jpkSKVAywgHX0lqY7zt6+EWRRC3Z+0Ucfjy/0yxTVO1hwwchZe4uoFNqrIC24+A==}
-
   supports-color@10.2.2:
     resolution: {integrity: sha512-SS+jx45GF1QjgEXQx4NJZV9ImqmO2NPz5FNsIHrsDjh2YsHnawpan7SNQ1o8NuhrbHZy9AZhIoCUiCeaW/C80g==}
     engines: {node: '>=18'}
-
-  temporal-polyfill@1.0.9:
-    resolution: {integrity: sha512-DPZZyb4Q8fwVUtWCN0Ugj4ZEHC0BfNHJxqRkNKpCSC9A0m7KowVRBz6mq8SjVvafMG+f7y8uioOICCNmj+j84Q==}
-
-  temporal-spec@1.0.1:
-    resolution: {integrity: sha512-wxVoanmDeavXie1vu2JaQ3WIc3JZnWAOYFBsJyATaVsXsycKYUflGsyBmrRSnoCpZJpwPyr38VpgSUlQ8CbFxg==}
-
-  temporal-utils@1.0.5:
-    resolution: {integrity: sha512-8gRTzLbYDO3e4riWZ+wbKQ70Q8A5j8EI7fpSPgni151f/dDg26mPwfin1d/xk0TssDGuPE3hNfUwWsZf9DZi3A==}
 
   tinybench@2.9.0:
     resolution: {integrity: sha512-0+DUvqWMValLmha6lr4kD8iAMK1HzV0/aKnCtWb9v9641TnP/MFb7Pc2bxoxQjTXAErryXVgUOfv2YqNllqGeg==}
@@ -1597,19 +1557,6 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@hebcal/core@6.17.1':
-    dependencies:
-      '@hebcal/hdate': 0.23.3
-      '@hebcal/noaa': 0.12.4
-      quick-lru: 8.0.0
-      temporal-polyfill: 1.0.9
-
-  '@hebcal/hdate@0.23.3': {}
-
-  '@hebcal/noaa@0.12.4':
-    dependencies:
-      temporal-polyfill: 1.0.9
-
   '@img/colour@1.1.0': {}
 
   '@img/sharp-darwin-arm64@0.35.2':
@@ -1910,8 +1857,6 @@ snapshots:
 
   '@types/estree@1.0.11': {}
 
-  '@types/suncalc@1.9.2': {}
-
   '@vitest/expect@4.1.12':
     dependencies:
       '@standard-schema/spec': 1.1.0
@@ -2143,8 +2088,6 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.3.0
 
-  quick-lru@8.0.0: {}
-
   rolldown@1.5.1:
     dependencies:
       '@oxc-project/types': 0.163.0
@@ -2241,18 +2184,7 @@ snapshots:
 
   std-env@4.3.0: {}
 
-  suncalc@1.9.0: {}
-
   supports-color@10.2.2: {}
-
-  temporal-polyfill@1.0.9:
-    dependencies:
-      temporal-spec: 1.0.1
-      temporal-utils: 1.0.5
-
-  temporal-spec@1.0.1: {}
-
-  temporal-utils@1.0.5: {}
 
   tinybench@2.9.0: {}
 
