@@ -1,7 +1,8 @@
 import Foundation
 @preconcurrency import WatchConnectivity
 
-/// The phone's end of the watch app. The phone does everything: it sets the alarm, and iOS rings it on the watch too.
+/// The phone's end of the watch app. The phone makes every change and sets an alarm for every timer. For one
+/// started on the watch, the watch rings first and the phone a minute later, unless it was stopped.
 @MainActor
 final class WatchLink: NSObject {
   static let shared = WatchLink()
@@ -31,8 +32,17 @@ final class WatchLink: NSObject {
     let store = TimerStore.shared
     if let note = try? JSONDecoder().decode(WatchNote.self, from: data), !note.isStale {
       switch note.ask {
-      case .look: break
-      case .start(let title, let seconds): store.start(label: title, seconds: seconds)
+      case .look:
+        // Something may have changed elsewhere without waking this app. Don't keep the watch waiting for it.
+        var done = false
+        Task {
+          await store.refresh()
+          done = true
+        }
+        for _ in 0..<30 where !done { try? await Task.sleep(for: .milliseconds(100)) }
+      case .start(let title, let seconds, let id): store.start(label: title, seconds: seconds, id: id)
+      case .claim(let id, let end): store.watchRings(id, at: end)
+      case .release(let id): store.watchRings(id, at: nil)
       case .pause(let id): store.pause(id)
       case .resume(let id): store.resume(id)
       case .add(let id, let seconds): store.add(seconds, to: id)
@@ -42,7 +52,7 @@ final class WatchLink: NSObject {
     }
     // Only say it is done once the alarm is really set.
     await store.alarmsSettled()
-    let answer = WatchAnswer(board: store.watchBoard, problem: store.problem)
+    let answer = WatchAnswer(board: store.watchBoard, problem: store.problem, token: Account.shared.token)
     store.problem = nil
     return (try? JSONEncoder().encode(answer)) ?? Data()
   }

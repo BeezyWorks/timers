@@ -4,7 +4,14 @@ import Security
 /// The sign-in token. Readable after the first unlock, so a locked phone can still act on a push.
 enum Keychain {
   private static var query: [CFString: Any] {
-    [kSecClass: kSecClassGenericPassword, kSecAttrService: "com.beezyworks.timers", kSecAttrAccount: "token"]
+    var query: [CFString: Any] = [
+      kSecClass: kSecClassGenericPassword, kSecAttrService: "com.beezyworks.timers", kSecAttrAccount: "token",
+    ]
+    #if os(watchOS)
+      // The complication reads it too.
+      query[kSecAttrAccessGroup] = WatchBoard.group
+    #endif
+    return query
   }
 
   static var token: String? {

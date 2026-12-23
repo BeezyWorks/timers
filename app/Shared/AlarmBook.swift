@@ -4,7 +4,12 @@ import AppIntents
 import Foundation
 import SwiftUI
 
-struct TimerMeta: AlarmMetadata { var label: String; var total: Double }
+struct TimerMeta: AlarmMetadata {
+  var label: String
+  var total: Double
+  /// Seconds this phone rings after the timer ends, when the watch rings first.
+  var late: Double?
+}
 
 /// What this phone's alarm for one timer should be.
 struct AlarmWish: Equatable, Sendable {
@@ -31,7 +36,15 @@ enum AlarmBook {
     var touched: Date
     var others: Bool?
     var quiet: Bool?
+    /// The end time the watch has said it will ring for. If the timer moves, this no longer matches and the phone rings on time.
+    var watch: Double?
+    /// The alarm was set for later than the end, for the watch's sake.
+    var late: Bool?
+
+    var watchRings: Bool { if let watch, let endsAt { abs(watch - endsAt) < 1000 } else { false } }
   }
+  /// How long the watch rings alone, in milliseconds.
+  static let headStart = 60_000.0
 
   /// This phone, and the watch paired with it, vibrate without a sound.
   static var vibrateOnly: Bool {
@@ -60,6 +73,17 @@ enum AlarmBook {
     }
   }
 
+  /// The watch will ring for this end time, or with nil it won't. Apply the timer again afterwards.
+  static func setWatch(_ id: String, _ endsAt: Double?) async throws {
+    try await locked { book in book[id]?.watch = endsAt }
+  }
+
+  /// Whether this phone should keep quiet at the end, because the watch is ringing.
+  static func watchRings(_ id: String) -> Bool {
+    guard let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { return false }
+    return read(folder.appending(path: "alarms.json"))[id]?.watchRings ?? false
+  }
+
   static func isRinging(_ id: String) -> Bool { alarm(id)?.state == .alerting }
 
   static func authorize() async -> Bool {
@@ -85,7 +109,10 @@ enum AlarmBook {
     let current = alarm(wish.id)
     let quiet = vibrateOnly
     book[wish.id] = Entry(
-      endsAt: wish.endsAt, label: wish.label, seq: seq ?? old?.seq ?? 0, touched: .now, others: wish.others, quiet: quiet)
+      endsAt: wish.endsAt, label: wish.label, seq: seq ?? old?.seq ?? 0, touched: .now, others: wish.others, quiet: quiet,
+      watch: old?.watch)
+    let late = book[wish.id]?.watchRings ?? false
+    book[wish.id]?.late = late
 
     guard wish.on else {
       if let current { remove(current) }
@@ -97,13 +124,15 @@ enum AlarmBook {
       else if let current, current.state != .paused { remove(current) }
       return true
     }
-    let same = old?.label == wish.label && old?.others == wish.others && old?.quiet == quiet
+    let same = old?.label == wish.label && old?.others == wish.others && old?.quiet == quiet && (old?.late ?? false) == late
     if let current, current.state != .paused, let was = old?.endsAt, abs(was - endsAt) < 500, same { return true }
-    let left = (endsAt - Date.now.ms) / 1000
+    var left = (endsAt + (late ? headStart : 0) - Date.now.ms) / 1000
+    // The watch gave it back just as it ended: ring now, not at the later time.
+    if left <= 0.5, old?.late == true, !late, let current, current.state != .alerting { left = 1 }
     // Already over: leave a ringing alarm alone, and don't start one late.
     guard left > 0.5 else { return current?.state == .alerting }
     if let current { remove(current) }
-    do { try await schedule(uuid, wish, left: left, quiet: quiet) } catch {
+    do { try await schedule(uuid, wish, left: left, quiet: quiet, late: late) } catch {
       // So the next try doesn't think it is already set.
       book[wish.id]?.endsAt = nil
       throw error
@@ -111,7 +140,7 @@ enum AlarmBook {
     return true
   }
 
-  private static func schedule(_ id: UUID, _ wish: AlarmWish, left: TimeInterval, quiet: Bool) async throws {
+  private static func schedule(_ id: UUID, _ wish: AlarmWish, left: TimeInterval, quiet: Bool, late: Bool) async throws {
     let title: LocalizedStringResource = "\(wish.label.isEmpty ? "Timer" : wish.label)"
     let attributes = AlarmAttributes(
       presentation: AlarmPresentation(
@@ -122,7 +151,7 @@ enum AlarmBook {
           secondaryButtonBehavior: .custom),
         countdown: .init(title: title, pauseButton: .init(text: "Pause", textColor: .orange, systemImageName: "pause.fill")),
         paused: .init(title: title, resumeButton: .init(text: "Resume", textColor: .orange, systemImageName: "play.fill"))),
-      metadata: TimerMeta(label: wish.label, total: wish.total),
+      metadata: TimerMeta(label: wish.label, total: wish.total, late: late ? headStart / 1000 : nil),
       tintColor: .orange)
     let stop = DismissTimer(id: wish.id)
     let second: any LiveActivityIntent = wish.others ? StopForAll(id: wish.id) : AddMinute(id: wish.id)
@@ -143,6 +172,10 @@ enum AlarmBook {
 
   // MARK: The lock and the book, shared with the extension
 
+  private static func read(_ url: URL) -> [String: Entry] {
+    (try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: url))) ?? [:]
+  }
+
   private static func locked<T>(_ work: (inout [String: Entry]) async throws -> T) async throws -> T {
     guard let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
       throw CocoaError(.fileNoSuchFile)
@@ -159,7 +192,7 @@ enum AlarmBook {
       try? await Task.sleep(for: .milliseconds(50))
     }
     let url = folder.appending(path: "alarms.json")
-    var book = (try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: url))) ?? [:]
+    var book = read(url)
     defer {
       book = book.filter { $0.value.touched > .now.addingTimeInterval(-8 * 86400) }
       try? JSONEncoder().encode(book).write(to: url, options: [.atomic, .noFileProtection])

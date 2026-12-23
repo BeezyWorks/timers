@@ -39,7 +39,9 @@ struct NewTimer: View {
   }
 
   private func start(_ title: String, _ seconds: TimeInterval) {
-    model.ask(.start(title: title, seconds: seconds)) { dismiss() }
+    let id = UUID().uuidString
+    WristAlarm.shared.own(id)
+    model.ask(.start(title: title, seconds: seconds, id: id)) { dismiss() }
   }
 }
 

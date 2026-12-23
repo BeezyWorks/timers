@@ -17,7 +17,7 @@ struct TimerActivity: Widget {
     ActivityConfiguration(for: AlarmAttributes<TimerMeta>.self) { context in
       HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 0) {
-          Remaining(state: context.state).font(.system(size: 50, weight: .light)).minimumScaleFactor(0.6)
+          Remaining(state: context.state, meta: context.attributes.metadata).font(.system(size: 50, weight: .light)).minimumScaleFactor(0.6)
           Name(meta: context.attributes.metadata)
         }
         Spacer(minLength: 0)
@@ -30,7 +30,7 @@ struct TimerActivity: Widget {
       DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
           VStack(alignment: .leading, spacing: 0) {
-            Remaining(state: context.state).font(.system(size: 42, weight: .light)).minimumScaleFactor(0.6)
+            Remaining(state: context.state, meta: context.attributes.metadata).font(.system(size: 42, weight: .light)).minimumScaleFactor(0.6)
             Name(meta: context.attributes.metadata).font(.subheadline)
           }
           .padding(.leading, 6)
@@ -45,7 +45,7 @@ struct TimerActivity: Widget {
       } compactLeading: {
         Rim(state: context.state, meta: context.attributes.metadata, width: 3).frame(width: 20, height: 20)
       } compactTrailing: {
-        Remaining(state: context.state).frame(maxWidth: 56).foregroundStyle(flame)
+        Remaining(state: context.state, meta: context.attributes.metadata).frame(maxWidth: 56).foregroundStyle(flame)
       } minimal: {
         Rim(state: context.state, meta: context.attributes.metadata, width: 3).frame(width: 20, height: 20)
       }
@@ -61,6 +61,11 @@ private struct Name: View {
 
 private extension AlarmPresentationState {
   var isPaused: Bool { if case .paused = mode { true } else { false } }
+  /// When the timer ends. The phone's alarm is later than that if the watch rings first.
+  func end(_ c: Mode.Countdown, _ meta: TimerMeta?) -> Date { max(c.startDate, c.fireDate.addingTimeInterval(-(meta?.late ?? 0))) }
+  func left(_ p: Mode.Paused, _ meta: TimerMeta?) -> TimeInterval {
+    max(0, p.totalCountdownDuration - p.previouslyElapsedDuration - (meta?.late ?? 0))
+  }
 }
 
 /// What is left, as a ring that empties.
@@ -73,10 +78,11 @@ private struct Rim: View {
     switch state.mode {
     case .countdown(let c):
       let total = max(1, (meta?.total ?? 0) / 1000)
-      ProgressView(timerInterval: min(c.startDate, c.fireDate.addingTimeInterval(-total))...c.fireDate, countsDown: true) {} currentValueLabel: {}
+      let end = state.end(c, meta)
+      ProgressView(timerInterval: min(c.startDate, end.addingTimeInterval(-total))...end, countsDown: true) {} currentValueLabel: {}
         .progressViewStyle(.circular).tint(flame)
     case .paused(let p):
-      let left = max(0, p.totalCountdownDuration - p.previouslyElapsedDuration)
+      let left = state.left(p, meta)
       let total = max(left, (meta?.total ?? 0) / 1000, 1)
       ZStack {
         Circle().stroke(.white.opacity(0.18), lineWidth: width)
@@ -115,12 +121,13 @@ private struct More: View {
 
 private struct Remaining: View {
   var state: AlarmPresentationState
+  var meta: TimerMeta?
   var body: some View {
     switch state.mode {
     case .countdown(let c):
-      Text(timerInterval: min(c.startDate, c.fireDate)...c.fireDate, countsDown: true).monospacedDigit().lineLimit(1)
+      Text(timerInterval: c.startDate...state.end(c, meta), countsDown: true).monospacedDigit().lineLimit(1)
     case .paused(let p):
-      let left = max(0, p.totalCountdownDuration - p.previouslyElapsedDuration)
+      let left = state.left(p, meta)
       Text(Duration.seconds(left), format: .time(pattern: left >= 3600 ? .hourMinuteSecond : .minuteSecond))
         .monospacedDigit().lineLimit(1).foregroundStyle(.secondary)
     default: Text("0:00").monospacedDigit()

@@ -29,7 +29,7 @@ type Row = {
 type Ear = { timerId: string; userId: string; dismissed: number }
 /** Someone who asked to be asked, and hasn't answered yet. It doesn't ring for them. */
 type Offer = { timerId: string; userId: string; fromUser: string }
-type Phone = { id: string; userId: string; name: string; token: string }
+type Phone = { id: string; userId: string; name: string; platform: string; token: string }
 
 /** What a phone or web page can ask for. Times are epoch ms. `at` is when the person did it, which may be before now. */
 export type Op =
@@ -317,10 +317,19 @@ export class TimerBox extends DurableObject<Env> {
     const seq = this.seq()
     const ringing = this.ears(t.id).filter((e) => !e.dismissed)
     const { results } = await this.env.DB.prepare(
-      `SELECT id, user_id AS userId, name, push_token AS token FROM devices
+      `SELECT id, user_id AS userId, name, platform, push_token AS token FROM devices
        WHERE push_token IS NOT NULL AND user_id IN (${people.map(() => '?').join(',')})`,
     ).bind(...people).all<Phone>()
     await Promise.all(results.filter((d) => d.id !== except).map(async (d) => {
+      const forget = () => this.env.DB.prepare('UPDATE devices SET push_token = NULL WHERE id = ? AND push_token = ?').bind(d.id, d.token).run()
+      if (d.platform === 'watchos') {
+        // Only tells the watch face to fetch the timers again. An offer or an ending changes nothing there.
+        if (kind === 'ring' || kind === 'offer') return
+        const result = await push(this.env, d.token, { aps: { 'content-changed': true } },
+          { collapse: 'timers', expires: Date.now() + RING_FOR, watchFace: true })
+        if (result === 'gone') await forget()
+        return
+      }
       let receipt: string | undefined
       if ((kind === 'on' || kind === 'handed') && this.timer(t.id)) {
         receipt = `${this.ctx.id.toString()}.${crypto.randomUUID()}`
@@ -348,8 +357,7 @@ export class TimerBox extends DurableObject<Env> {
         // A late "set" is no use after the ring; a late "stop" still is, for as long as something could be ringing.
         expires: (kind === 'off' ? Date.now() : (t.endsAt ?? Date.now() + 24 * 60 * MINUTE)) + RING_FOR,
       })
-      if (result === 'gone')
-        await this.env.DB.prepare('UPDATE devices SET push_token = NULL WHERE id = ? AND push_token = ?').bind(d.id, d.token).run()
+      if (result === 'gone') await forget()
     }))
   }
 }

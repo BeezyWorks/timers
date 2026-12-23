@@ -262,6 +262,27 @@ it('deletes nothing if accounts wants a newer sign-in', async () => {
   expect((await call('eve', 'GET', '/settings')).body.settings).not.toBe(null)
 })
 
+it('tells a watch face to fetch the timers when one starts or ends, and leaves ringing to the phone', async () => {
+  await call('ari', 'PUT', '/devices/00000000-0000-4000-8000-0000000000a3', { name: 'Apple Watch', platform: 'watchos', pushToken: 'a3' })
+  const raw = async () => {
+    await new Promise((r) => setTimeout(r, 150))
+    return ((await (await fetch('https://push.test/')).json()) as any[]).filter((p) => p.token === 'a3')
+  }
+  const t = start({ endsAt: Date.now() + 1000 })
+  await op('ari', t, device.a1)
+  expect(await raw()).toEqual([{ token: 'a3', topic: 'app.watchkitapp.push-type.widgets', type: 'widgets', aps: { 'content-changed': true } }])
+  await new Promise((r) => setTimeout(r, 900))
+  await runDurableObjectAlarm(await box())
+  expect(await raw()).toEqual([])
+  // Cancelled on the web, which is no device.
+  await op('ari', { op: 'cancel', id: t.id })
+  expect((await raw()).length).toBe(1)
+  // It is never listed as a phone that has set an alarm.
+  const later = start()
+  await op('ari', later, device.a1)
+  expect((await list('ari'))[0].people[0].phones.map((p: any) => p.name)).toEqual(['a2'])
+})
+
 // Tavshil's way in
 
 const tavshil = () => new TavshilTimers(createExecutionContext(), e)

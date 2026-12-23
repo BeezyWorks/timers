@@ -3,7 +3,8 @@ import Foundation
 import WatchKit
 import WidgetKit
 
-/// The timers as the phone last described them. Every change is made by the phone, since the phone sets the alarm.
+/// The timers as the phone last described them. The phone makes every change; `WristAlarm` rings the timers
+/// started here.
 @MainActor @Observable
 final class WatchModel: NSObject {
   static let shared = WatchModel()
@@ -29,6 +30,7 @@ final class WatchModel: NSObject {
   /// `done` runs once the phone has done it.
   func ask(_ ask: WatchAsk, done: @escaping @MainActor () -> Void = {}) {
     if demo { return done() }
+    WristAlarm.shared.hush(ask)
     let looking = if case .look = ask { true } else { false }
     let session = WCSession.default
     guard session.activationState == .activated, let data = try? JSONEncoder().encode(WatchNote(ask: ask)) else {
@@ -37,7 +39,7 @@ final class WatchModel: NSObject {
     if looking {
       session.sendMessageData(data) { @Sendable data in
         guard let answer = try? JSONDecoder().decode(WatchAnswer.self, from: data) else { return }
-        Task { @MainActor in self.take(answer.board) }
+        Task { @MainActor in self.hear(answer) }
       }
       return
     }
@@ -47,7 +49,7 @@ final class WatchModel: NSObject {
     session.sendMessageData(data) { @Sendable data in
       let answer = try? JSONDecoder().decode(WatchAnswer.self, from: data)
       Task { @MainActor in
-        if let answer { self.take(answer.board) }
+        if let answer { self.hear(answer) }
         guard self.finish(number) else { return }
         guard let answer else { return self.fail() }
         self.problem = answer.problem
@@ -64,6 +66,57 @@ final class WatchModel: NSObject {
     }
   }
 
+  /// Asks without holding up the screen. Nil if the phone didn't answer.
+  func tell(_ ask: WatchAsk) async -> WatchAnswer? {
+    let session = WCSession.default
+    // The app may have only just been started.
+    for _ in 0..<30 where session.activationState != .activated { try? await Task.sleep(for: .milliseconds(100)) }
+    guard session.activationState == .activated, let data = try? JSONEncoder().encode(WatchNote(ask: ask)) else { return nil }
+    let answer: WatchAnswer? = await withCheckedContinuation { go in
+      session.sendMessageData(data) { @Sendable data in
+        go.resume(returning: try? JSONDecoder().decode(WatchAnswer.self, from: data))
+      } errorHandler: { @Sendable _ in go.resume(returning: nil) }
+    }
+    if let answer { hear(answer) }
+    return answer
+  }
+
+  /// Stops the ring everywhere this person has it. The phone and the server are both told, since either may be out of
+  /// reach; the server then tells the phone.
+  func stop(_ item: WatchBoard.Item) {
+    WristAlarm.shared.hush(.dismiss(item.id))
+    guard !demo else { return }
+    busy = true
+    // Keeps the app awake if it is in the background.
+    let awake = DispatchSemaphore(value: 0)
+    ProcessInfo.processInfo.performExpiringActivity(withReason: "Stopping a timer") { expired in
+      if !expired { _ = awake.wait(timeout: .now() + 20) }
+    }
+    Task {
+      async let phone = tell(.dismiss(item.id))
+      async let server = WatchServer.dismiss(item)
+      let (heard, sent) = await (phone != nil, server)
+      awake.signal()
+      busy = false
+      if heard || sent {
+        var new = board
+        new.items.removeAll { $0.id == item.id && $0.isOver(at: .now) }
+        take(new)
+      } else {
+        problem = "This watch couldn’t reach your iPhone or the internet, so your iPhone may still ring."
+        WKInterfaceDevice.current().play(.failure)
+      }
+    }
+  }
+
+  private func hear(_ answer: WatchAnswer) {
+    if Keychain.token != answer.token {
+      Keychain.token = answer.token
+      Task.detached { if let info = await WidgetCenter.shared.currentPushInfo { await WatchServer.register(info.token) } }
+    }
+    take(answer.board)
+  }
+
   private var asked = 0
   /// False if this ask was already over.
   private func finish(_ number: Int) -> Bool {
@@ -78,6 +131,7 @@ final class WatchModel: NSObject {
   }
 
   private func take(_ new: WatchBoard) {
+    defer { WristAlarm.shared.arrange() }
     guard new != board else { return }
     board = new
     WatchBoard.saved = new

@@ -89,10 +89,10 @@ final class TimerStore {
 
   /// Starts a timer here and for `people`. Returns nil, with `problem` set, if it can't be.
   @discardableResult
-  func start(label: String = "", seconds: TimeInterval, shared: Bool? = nil, people: [String] = []) -> String? {
+  func start(label: String = "", seconds: TimeInterval, shared: Bool? = nil, people: [String] = [], id: String? = nil) -> String? {
     let ends = Date.now.addingTimeInterval(seconds)
     guard seconds >= 1 else { return nil }
-    let id = UUID().uuidString
+    let id = id ?? UUID().uuidString
     change(Op(op: "start", id: id, label: label, total: seconds * 1000, endsAt: ends.ms, shared: shared ?? settings.sharedByDefault, people: people))
     return id
   }
@@ -124,6 +124,17 @@ final class TimerStore {
   func dismiss(_ id: String) {
     guard let t = timer(id), let ends = t.endsAt else { return }
     change(Op(op: "dismiss", id: id, endsAt: ends))
+  }
+
+  /// The watch will ring at `end`, so this phone waits a minute longer. With nil the watch can't, and this phone rings on time.
+  func watchRings(_ id: String, at end: Date?) {
+    guard let wish = timer(id).map(wish) else { return }
+    match { [weak self] in
+      do {
+        try await AlarmBook.setWatch(id, end?.ms)
+        _ = try await AlarmBook.apply(wish, seq: nil)
+      } catch { await self?.alarmFailed(error) }
+    }
   }
 
   /// Ends it for everyone.

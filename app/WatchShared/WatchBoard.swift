@@ -31,14 +31,23 @@ struct WatchBoard: Codable, Equatable, Sendable {
       let data = UserDefaults(suiteName: group)?.data(forKey: "board")
       return data.flatMap { try? JSONDecoder().decode(WatchBoard.self, from: $0) } ?? WatchBoard()
     }
-    set { UserDefaults(suiteName: group)?.set(try? JSONEncoder().encode(newValue), forKey: "board") }
+    set {
+      UserDefaults(suiteName: group)?.set(try? JSONEncoder().encode(newValue), forKey: "board")
+      UserDefaults(suiteName: group)?.set(Date.now, forKey: "savedAt")
+    }
   }
+  static var savedAt: Date { UserDefaults(suiteName: group)?.object(forKey: "savedAt") as? Date ?? .distantPast }
 }
 
 /// What the watch asks the phone to do.
 enum WatchAsk: Codable, Sendable {
   case look
-  case start(title: String, seconds: TimeInterval)
+  /// The watch picks the id, so it knows which timer is its own.
+  case start(title: String, seconds: TimeInterval, id: String?)
+  /// The watch has set its own alarm for this end time, so the phone can hold back.
+  case claim(String, Date)
+  /// The watch can't ring this one after all.
+  case release(String)
   case pause(String), resume(String), add(String, TimeInterval), dismiss(String), cancel(String)
 }
 
@@ -55,6 +64,8 @@ struct WatchAnswer: Codable, Sendable {
   var board: WatchBoard
   /// Why it couldn't be done.
   var problem: String?
+  /// The sign-in, so the watch can tell the server itself when a timer is stopped. Nil when signed out.
+  var token: String?
 }
 
 enum WatchTime {

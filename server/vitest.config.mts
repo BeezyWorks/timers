@@ -12,7 +12,7 @@ async function outside(request: Request) {
   const sandbox = url.host.includes('sandbox')
   if (token.startsWith('dead') || token.startsWith('dev') !== sandbox)
     return Response.json({ reason: 'BadDeviceToken' }, { status: 400 })
-  pushes.push({ token, ...((await request.json()) as object) })
+  pushes.push({ token, topic: request.headers.get('apns-topic'), type: request.headers.get('apns-push-type'), ...((await request.json()) as object) })
   return new Response()
 }
 const apnsKey = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' })

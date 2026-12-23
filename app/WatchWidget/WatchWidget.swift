@@ -13,7 +13,15 @@ struct NextTimer: Widget {
     }
     .configurationDisplayName("Next timer")
     .description("The timer that rings next.")
+    .pushHandler(FacePush.self)
     .supportedFamilies([.accessoryCircular, .accessoryCorner, .accessoryRectangular, .accessoryInline])
+  }
+}
+
+/// The server pushes to the complication when a timer changes, so it is right even if the phone's app never woke.
+struct FacePush: WidgetPushHandler {
+  func pushTokenDidChange(_ info: WidgetPushInfo, widgets: [WidgetInfo]) {
+    Task { await WatchServer.register(info.token) }
   }
 }
 
@@ -28,7 +36,20 @@ struct Provider: TimelineProvider {
     completion(context.isPreview ? sample : entries()[0])
   }
   func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
-    completion(Timeline(entries: entries(), policy: .never))
+    nonisolated(unsafe) let completion = completion
+    Task {
+      // If the app just saved the timers, that is why this runs. Otherwise it is most likely a push.
+      if WatchBoard.savedAt.timeIntervalSinceNow < -3, let fresh = await WatchServer.items() {
+        var board = WatchBoard.saved
+        board.items = fresh.map { item in
+          var item = item
+          item.others = board.items.first { $0.id == item.id }?.others ?? []
+          return item
+        }
+        WatchBoard.saved = board
+      }
+      completion(Timeline(entries: entries(), policy: .never))
+    }
   }
 
   private var sample: Entry {

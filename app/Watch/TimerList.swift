@@ -130,7 +130,7 @@ struct Manage: View {
   private func end() { model.ask(.cancel(id)) { dismiss() } }
 }
 
-/// Shown when the app is open. Otherwise the watch shows Apple's own alarm, passed on from the phone.
+/// Shown when the app is open. Otherwise the watch shows Apple's own alarm: `WristAlarm`'s, or one passed on from the phone.
 struct Ringing: View {
   @Environment(WatchModel.self) private var model
   var item: WatchBoard.Item
@@ -140,7 +140,7 @@ struct Ringing: View {
       VStack(spacing: 7) {
         Text(item.title).font(.title2.bold()).lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.center)
         if !item.others.isEmpty { Text("Also ringing for \(item.others.formatted(.list(type: .and)))").font(.footnote) }
-        Button { model.ask(.dismiss(item.id)) } label: { big(item.others.isEmpty ? "Stop" : "Stop mine").foregroundStyle(.alarm).background(.black, in: .capsule) }
+        Button { model.stop(item) } label: { big(item.others.isEmpty ? "Stop" : "Stop mine").foregroundStyle(.alarm).background(.black, in: .capsule) }
         if !item.others.isEmpty {
           Button { model.ask(.cancel(item.id)) } label: { big("Stop all").background(.black.opacity(0.15), in: .capsule) }
         }

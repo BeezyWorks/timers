@@ -15,8 +15,20 @@ time the server also pushes "time's up", in case an alarm is late.
 Sign-in uses Baderech accounts: the accounts Worker must list `baderechtimers://`, `https://timers.baderech.app` and
 `com.beezyworks.timers`.
 
-The watch app (`app/Watch`, complication in `app/WatchWidget`) asks the phone to do everything, so the phone always sets the
-alarm and iOS rings it on the watch too. It ignores requests older than ten seconds.
+The watch app (`app/Watch`, complication in `app/WatchWidget`) asks the phone to make every change. The phone ignores
+requests older than ten seconds.
+
+A timer started on the watch rings on the watch (`WristAlarm.swift`), and on the phone a minute later unless it was stopped:
+
+- The phone sets its alarm for the end time first. Only after watchOS has taken the watch's alarm does the watch tell the
+  phone to hold back, so if anything fails the phone rings on time.
+- Ten seconds before the end the watch checks it is being worn, and if not the phone rings on time. This needs a passcode
+  on the watch.
+- Stop on the watch goes to the phone and to the server at once; either one silences the phone.
+- watchOS allows an app one alarm, set while the app is open. With several timers from the watch, it rings the next one and
+  the phone rings the others on time, until the watch app is opened again.
+
+The server pushes to the complication too (WidgetKit push), which then fetches the timers itself.
 
 ## Releases
 

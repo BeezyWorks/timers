@@ -20,8 +20,8 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         content?.body += ". This phone couldn’t set the alarm. Open Timers to allow alarms."
         content?.interruptionLevel = .active
       }
-      if push.kind == "ring", AlarmBook.isRinging(push.wish.id) {
-        // The alarm is already ringing; one sound is enough.
+      if push.kind == "ring", AlarmBook.isRinging(push.wish.id) || AlarmBook.watchRings(push.wish.id) {
+        // The alarm is already ringing, here or on the watch; one is enough.
         content?.sound = nil
         content?.interruptionLevel = .passive
       }
