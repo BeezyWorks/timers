@@ -1,0 +1,96 @@
+import SwiftUI
+import WidgetKit
+
+@main
+struct WatchWidgets: WidgetBundle {
+  var body: some Widget { NextTimer() }
+}
+
+struct NextTimer: Widget {
+  var body: some WidgetConfiguration {
+    StaticConfiguration(kind: "next", provider: Provider()) { entry in
+      Face(entry: entry).containerBackground(.clear, for: .widget)
+    }
+    .configurationDisplayName("Next timer")
+    .description("The timer that rings next.")
+    .supportedFamilies([.accessoryCircular, .accessoryCorner, .accessoryRectangular, .accessoryInline])
+  }
+}
+
+struct Entry: TimelineEntry {
+  var date: Date
+  var item: WatchBoard.Item?
+}
+
+struct Provider: TimelineProvider {
+  func placeholder(in context: Context) -> Entry { sample }
+  func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) {
+    completion(context.isPreview ? sample : entries()[0])
+  }
+  func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
+    completion(Timeline(entries: entries(), policy: .never))
+  }
+
+  private var sample: Entry {
+    .init(date: .now, item: .init(id: "", title: "Rice", total: 1080, end: .now.addingTimeInterval(252), left: 0, others: []))
+  }
+
+  /// One for now, and one for each time a timer ends and the next takes its place. The face counts down by itself.
+  private func entries() -> [Entry] {
+    let items = WatchBoard.saved.items
+    let moments = [Date.now] + items.compactMap(\.end).filter { $0 > .now }.sorted()
+    return moments.map { at in
+      Entry(date: at, item: items.filter { ($0.end ?? .distantPast) > at }.min { $0.end! < $1.end! } ?? items.first { $0.end == nil })
+    }
+  }
+}
+
+struct Face: View {
+  @Environment(\.widgetFamily) private var family
+  var entry: Entry
+
+  var body: some View {
+    switch family {
+    case .accessoryInline:
+      if let item = entry.item { Label { remaining(item) } icon: { Image(systemName: "timer") } } else { Label("Timers", systemImage: "timer") }
+    case .accessoryRectangular:
+      if let item = entry.item {
+        VStack(alignment: .leading, spacing: 0) {
+          Text(item.title).font(.headline).widgetAccentable().lineLimit(1)
+          remaining(item).font(.system(size: 28, weight: .light))
+          bar(item)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      } else { Label("No timers", systemImage: "timer").font(.headline) }
+    case .accessoryCorner:
+      Image(systemName: "timer").font(.title2).widgetAccentable()
+        .widgetLabel { if let item = entry.item { remaining(item) } else { Text("Timers") } }
+    default:
+      if let item = entry.item {
+        ZStack {
+          bar(item).progressViewStyle(.circular).tint(orange)
+          remaining(item).font(.system(size: 13, weight: .medium)).minimumScaleFactor(0.6).padding(6)
+        }
+      } else {
+        ZStack {
+          AccessoryWidgetBackground()
+          Image(systemName: "timer").font(.title2).widgetAccentable()
+        }
+      }
+    }
+  }
+
+  private let orange = Color(red: 1, green: 0.624, blue: 0.04)
+
+  @ViewBuilder private func remaining(_ item: WatchBoard.Item) -> some View {
+    if let end = item.end, end > entry.date {
+      Text(timerInterval: entry.date...end, countsDown: true).monospacedDigit().multilineTextAlignment(family == .accessoryCircular ? .center : .leading)
+    } else { Text(WatchTime.clock(item.left)).monospacedDigit() }
+  }
+
+  @ViewBuilder private func bar(_ item: WatchBoard.Item) -> some View {
+    if let end = item.end, end > entry.date {
+      ProgressView(timerInterval: end.addingTimeInterval(-max(item.total, 1))...end, countsDown: true) {} currentValueLabel: {}.tint(orange)
+    } else { ProgressView(value: item.fraction(at: entry.date)).tint(orange) }
+  }
+}

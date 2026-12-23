@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
   ) -> Bool {
     UNUserNotificationCenter.current().delegate = self
     app.registerForRemoteNotifications()
+    WatchLink.shared.begin()
     return true
   }
 

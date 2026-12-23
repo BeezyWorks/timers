@@ -277,6 +277,9 @@ final class TimerStore {
       : "Timers isn’t allowed to set alarms, so it won’t ring here. Turn on Alarms for Timers in Settings."
   }
 
+  /// Waits until this phone's alarms are as last asked.
+  func alarmsSettled() async { await matching?.value }
+
   private var matching: Task<Void, Never>?
   /// Alarm changes happen one after another, in the order they were made.
   private func match(_ work: @escaping @Sendable () async -> Void) {
@@ -338,6 +341,7 @@ final class TimerStore {
 
   private func keep() {
     guard !demo else { return }
+    Task { WatchLink.shared.update() }
     try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
     let saved = Saved(snapshot: snapshot, waiting: waiting, settings: settings, settingsWaiting: settingsWaiting)
     try? JSONEncoder().encode(saved).write(to: Self.file, options: [.atomic, .noFileProtection])
@@ -348,6 +352,8 @@ final class TimerStore {
     var list = snapshot.timers
     for op in waiting { Self.apply(op, to: &list, me: myID) }
     timers = list.sorted { ($0.endsAt ?? .infinity, $0.id) < ($1.endsAt ?? .infinity, $1.id) }
+    // After this change is finished, since this also runs while the store is being made.
+    Task { WatchLink.shared.update() }
   }
 
   private static func apply(_ op: Op, to list: inout [HouseTimer], me: String) {

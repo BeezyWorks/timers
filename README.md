@@ -15,7 +15,10 @@ time the server also pushes "time's up", in case an alarm is late.
 Sign-in uses Baderech accounts: the accounts Worker must list `baderechtimers://`, `https://timers.baderech.app` and
 `com.beezyworks.timers`.
 
-Still to come: Control Center, widgets and the watch, Tavshil, and the frame. Before the App Store: deleting an account
+The watch app (`app/Watch`, complication in `app/WatchWidget`) asks the phone to do everything, so the phone always sets the
+alarm and iOS rings it on the watch too. It ignores requests older than ten seconds.
+
+Still to come: Control Center, iPhone widgets, Tavshil, and the frame. Before the App Store: deleting an account
 has to reach this server too.
 
 ## The test app
