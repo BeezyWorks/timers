@@ -42,7 +42,7 @@ export class TavshilTimers extends WorkerEntrypoint<Env> {
   private linked(userId: string) {
     return this.env.DB.prepare(
       `SELECT user_id AS id, name FROM members WHERE user_id = ?1
-       AND EXISTS (SELECT 1 FROM devices WHERE user_id = ?1 AND platform = 'ios' AND push_token IS NOT NULL)`,
+       AND EXISTS (SELECT 1 FROM devices WHERE user_id = ?1 AND platform IN ('ios', 'android') AND push_token IS NOT NULL)`,
     ).bind(userId).first<{ id: string; name: string }>()
   }
 

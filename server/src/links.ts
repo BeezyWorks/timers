@@ -47,9 +47,9 @@ export async function look(env: Env, code: string, guest?: string) {
 
 /** Makes it ring on a phone that has no account here. The phone's own random id is what it later leaves with. */
 export async function join(env: Env, code: string, guest: string, body: Record<string, unknown>) {
-  const token = typeof body.pushToken === 'string' && /^\w{2,400}$/.test(body.pushToken) ? body.pushToken : null
+  const token = typeof body.pushToken === 'string' && /^[\w:-]{2,400}$/.test(body.pushToken) ? body.pushToken : null
   const link = await open(env, code)
-  const answer = await link.box.addGuest(link.timer, guest, token, body.clip === true)
+  const answer = await link.box.addGuest(link.timer, guest, token, body.clip === true, body.android === true)
   if (answer === 'full') throw new HttpError(409, 'full', 'Too many people already have this timer.')
   return look(env, code, guest)
 }

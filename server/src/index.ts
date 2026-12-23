@@ -51,6 +51,12 @@ export default {
         applinks: { details: [{ appIDs: [env.APPLE_APP_ID], components: [{ '/': '/join/*' }, { '/': '/t/*' }] }] },
         appclips: { apps: [`${env.APPLE_APP_ID}.Clip`] },
       })
+    // Lets Android open our links in the app without asking.
+    if (pathname === '/.well-known/assetlinks.json')
+      return Response.json(env.ANDROID_CERTS ? [{
+        relation: ['delegate_permission/common.handle_all_urls'],
+        target: { namespace: 'android_app', package_name: env.ANDROID_PACKAGE, sha256_cert_fingerprints: env.ANDROID_CERTS.split(',') },
+      }] : [])
     if (request.method === 'GET' && /^\/join\/[A-Z0-9]{12}$/.test(pathname)) return joinPage(pathname.slice(6))
     if (request.method === 'GET' && /^\/t\/[A-Z0-9]{12}$/.test(pathname)) return timerPage(env, pathname.slice(3))
     // A phone's extension has no sign-in, only the code it was pushed.

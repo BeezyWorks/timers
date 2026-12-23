@@ -3,6 +3,7 @@ import { DurableObject } from 'cloudflare:workers'
 import { push } from './apns'
 import type { User } from './auth'
 import type { Env } from './env'
+import { pushAndroid } from './fcm'
 import { isLast, labelOf, lengthOf, nextOf, type Pomodoro } from './pomodoro'
 
 const MINUTE = 60_000
@@ -36,7 +37,7 @@ type Ear = { timerId: string; userId: string; dismissed: number }
 /** Someone who asked to be asked, and hasn't answered yet. It doesn't ring for them. */
 type Offer = { timerId: string; userId: string; fromUser: string }
 /** A phone outside the household that opened the timer's link. It has no account, and it can't change the timer. */
-type Guest = { timerId: string; id: string; token: string | null; clip: number }
+type Guest = { timerId: string; id: string; token: string | null; clip: number; android: number }
 type Phone = { id: string; userId: string; name: string; platform: string; token: string }
 
 /** What a phone or web page can ask for. Times are epoch ms. `at` is when the person did it, which may be before now. */
@@ -76,6 +77,8 @@ export class TimerBox extends DurableObject<Env> {
     `)
     if (!this.sql.exec("SELECT 1 FROM pragma_table_info('timers') WHERE name = 'pomodoro'").toArray().length)
       this.sql.exec('ALTER TABLE timers ADD COLUMN pomodoro TEXT')
+    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('guests') WHERE name = 'android'").toArray().length)
+      this.sql.exec('ALTER TABLE guests ADD COLUMN android INTEGER NOT NULL DEFAULT 0')
   }
 
   private timer = (id: string) => this.sql.exec<Row>('SELECT * FROM timers WHERE id = ?', id).toArray()[0] as Row | undefined
@@ -254,13 +257,14 @@ export class TimerBox extends DurableObject<Env> {
   }
 
   /** The App Clip and the app that replaces it use the same id, but not the same push token. */
-  addGuest(id: string, guest: string, token: string | null, clip: boolean): 'ok' | 'over' | 'full' {
+  addGuest(id: string, guest: string, token: string | null, clip: boolean, android: boolean): 'ok' | 'over' | 'full' {
     if (!this.timer(id)) return 'over'
     const guests = this.guests(id)
     const known = guests.some((g) => g.id === guest)
     if (!known && guests.length >= MOST_GUESTS) return 'full'
-    this.sql.exec(`INSERT INTO guests VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO UPDATE
-      SET token = CASE WHEN clip = ?4 THEN COALESCE(?3, token) ELSE ?3 END, clip = ?4`, id, guest, token, clip ? 1 : 0)
+    this.sql.exec(`INSERT INTO guests (timerId, id, token, clip, android) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO UPDATE
+      SET token = CASE WHEN clip = ?4 THEN COALESCE(?3, token) ELSE ?3 END, clip = ?4, android = ?5`,
+      id, guest, token, clip ? 1 : 0, android ? 1 : 0)
     if (!known) this.bump()
     return 'ok'
   }
@@ -402,16 +406,19 @@ export class TimerBox extends DurableObject<Env> {
     const seq = this.seq()
     await Promise.all(guests.map(async (g) => {
       if (!g.token) return
-      const result = await push(this.env, g.token, {
+      const expires = (kind === 'off' ? Date.now() : (t.endsAt ?? Date.now() + 24 * 60 * MINUTE)) + RING_FOR
+      const timer = { id: t.id, label: t.label, kind, endsAt: t.endsAt, left: t.left, total: t.total, seq, user: 'guest', others: false }
+      const title = t.label || 'Timer'
+      const result = g.android ? await pushAndroid(this.env, g.token, { title, body, timer: JSON.stringify(timer) }, { expires }) : await push(this.env, g.token, {
         aps: {
-          alert: { title: t.label || 'Timer', body },
+          alert: { title, body },
           'mutable-content': 1,
           'content-available': 1,
           'thread-id': 'timers',
           ...(kind === 'ring' ? { sound: 'default', 'interruption-level': 'time-sensitive' } : { 'interruption-level': 'passive' }),
         },
-        timer: { id: t.id, label: t.label, kind, endsAt: t.endsAt, left: t.left, total: t.total, seq, user: 'guest', others: false },
-      }, { collapse: t.id, expires: (kind === 'off' ? Date.now() : (t.endsAt ?? Date.now() + 24 * 60 * MINUTE)) + RING_FOR, clip: Boolean(g.clip) })
+        timer,
+      }, { collapse: t.id, expires, clip: Boolean(g.clip) })
       if (result === 'gone') this.sql.exec('UPDATE guests SET token = NULL WHERE timerId = ? AND id = ? AND token = ?', t.id, g.id, g.token)
     }))
   }
@@ -431,11 +438,12 @@ export class TimerBox extends DurableObject<Env> {
     ).bind(...people).all<Phone>()
     await Promise.all(results.filter((d) => d.id !== except).map(async (d) => {
       const forget = () => this.env.DB.prepare('UPDATE devices SET push_token = NULL WHERE id = ? AND push_token = ?').bind(d.id, d.token).run()
-      if (d.platform === 'watchos') {
+      if (d.platform === 'watchos' || d.platform === 'wearos') {
         // Only tells the watch face to fetch the timers again. An offer or an ending changes nothing there.
         if (kind === 'ring' || kind === 'offer') return
-        const result = await push(this.env, d.token, { aps: { 'content-changed': true } },
-          { collapse: 'timers', expires: Date.now() + RING_FOR, watchFace: true })
+        const opts = { collapse: 'timers', expires: Date.now() + RING_FOR }
+        const result = d.platform === 'wearos' ? await pushAndroid(this.env, d.token, { fetch: 'timers' }, opts)
+          : await push(this.env, d.token, { aps: { 'content-changed': true } }, { ...opts, watchFace: true })
         if (result === 'gone') await forget()
         return
       }
@@ -447,26 +455,31 @@ export class TimerBox extends DurableObject<Env> {
           receipt, t.id, d.id, d.userId, d.name, seq)
       }
       const loud = kind === 'handed' || kind === 'ring' || kind === 'offer'
+      const title = t.label || (kind === 'offer' ? `${span(t.total)} timer` : 'Timer')
+      // A late "set" is no use after the ring; a late "stop" still is, for as long as something could be ringing.
+      const expires = (kind === 'off' ? Date.now() : (t.endsAt ?? Date.now() + 24 * 60 * MINUTE)) + RING_FOR
+      // Not a `timer` if it is an offer, which an app from before offers would set an alarm for.
+      const about = kind === 'offer' ? { offer: { id: t.id, user: d.userId } } : {
+        timer: { id: t.id, label: t.label, kind, endsAt: t.endsAt, left: t.left, total: t.total, seq, receipt, user: d.userId,
+          ...(t.pomodoro ? { pomodoro: pomodoroOf(t) } : {}),
+          others: ringing.some((e) => e.userId !== d.userId) },
+      }
+      if (d.platform === 'android') {
+        const [[key, value]] = Object.entries(about)
+        if ((await pushAndroid(this.env, d.token, { title, body, [key]: JSON.stringify(value) }, { expires })) === 'gone') await forget()
+        return
+      }
       const result = await push(this.env, d.token, {
         aps: {
-          alert: { title: t.label || (kind === 'offer' ? `${span(t.total)} timer` : 'Timer'), body },
+          alert: { title, body },
           ...(kind === 'offer' ? { category: 'offer' } : {}),
           'mutable-content': 1,
           'content-available': 1,
           'thread-id': 'timers',
           ...(loud ? { sound: 'default', 'interruption-level': 'time-sensitive' } : { 'interruption-level': 'passive' }),
         },
-        // Not a `timer`, which an app from before offers would set an alarm for.
-        ...(kind === 'offer' ? { offer: { id: t.id, user: d.userId } } : {
-          timer: { id: t.id, label: t.label, kind, endsAt: t.endsAt, left: t.left, total: t.total, seq, receipt, user: d.userId,
-            ...(t.pomodoro ? { pomodoro: pomodoroOf(t) } : {}),
-            others: ringing.some((e) => e.userId !== d.userId) },
-        }),
-      }, {
-        collapse: t.id,
-        // A late "set" is no use after the ring; a late "stop" still is, for as long as something could be ringing.
-        expires: (kind === 'off' ? Date.now() : (t.endsAt ?? Date.now() + 24 * 60 * MINUTE)) + RING_FOR,
-      })
+        ...about,
+      }, { collapse: t.id, expires })
       if (result === 'gone') await forget()
     }))
   }

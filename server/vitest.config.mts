@@ -8,11 +8,21 @@ let pushes: unknown[] = []
 async function outside(request: Request) {
   const url = new URL(request.url)
   if (url.host === 'push.test') {
-    // Test files run side by side, so links.test.ts has an inbox of its own.
-    const mine = (p: any) => p.token.startsWith('link_') === (url.pathname === '/link')
+    // Test files run side by side, so links.test.ts and android.test.ts have inboxes of their own.
+    const inbox = (p: any) => (p.token.startsWith('link_') ? '/link' : p.token.startsWith('and_') ? '/android' : '/')
+    const mine = (p: any) => inbox(p) === url.pathname
     const read = pushes.filter(mine)
     pushes = pushes.filter((p) => !mine(p))
     return Response.json(read)
+  }
+  // Google's two: one for the access token, one for the pushes.
+  if (url.host === 'oauth2.googleapis.com') return Response.json({ access_token: 'google', expires_in: 3600 })
+  if (url.host === 'fcm.googleapis.com') {
+    const { message } = (await request.json()) as any
+    if (request.headers.get('authorization') !== 'Bearer google' || url.pathname !== '/v1/projects/fire/messages:send') return new Response('{}', { status: 403 })
+    if (message.token.includes('dead')) return Response.json({ error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }, { status: 404 })
+    pushes.push(message)
+    return Response.json({})
   }
   const token = url.pathname.split('/').pop()!
   const sandbox = url.host.includes('sandbox')
@@ -22,6 +32,8 @@ async function outside(request: Request) {
   return new Response()
 }
 const apnsKey = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' })
+
+const fcmKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' })
 
 export default defineConfig(async () => ({
   plugins: [
@@ -40,6 +52,9 @@ export default defineConfig(async () => ({
           APNS_KEY: apnsKey,
           APNS_KEY_ID: 'KEY',
           APNS_TOPIC: 'app',
+          ANDROID_PACKAGE: 'app',
+          ANDROID_CERTS: 'AA:BB,CC:DD',
+          FCM_SERVICE_ACCOUNT: JSON.stringify({ project_id: 'fire', client_email: 'x@fire', private_key: fcmKey }),
           BOARD_KEY: 'board-key',
           BOARD_USER: 'ari',
         },

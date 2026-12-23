@@ -157,7 +157,7 @@ export async function deleteAccount(request: Request, env: Env, user: User) {
 export async function saveDevice(env: Env, user: User, id: string, body: Record<string, unknown>) {
   const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() && v.length <= max ? v.trim() : null)
   const name = text(body.name, 80)
-  const platform = body.platform === 'ios' || body.platform === 'watchos' ? body.platform : null
+  const platform = ['ios', 'watchos', 'android', 'wearos'].find((p) => p === body.platform) ?? null
   const token = text(body.pushToken, 400)
   if (!/^[0-9A-Fa-f-]{36}$/.test(id) || !name || !platform)
     throw new HttpError(400, 'bad_device', 'That device could not be saved.')

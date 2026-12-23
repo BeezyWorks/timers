@@ -7,7 +7,7 @@ export function joinPage(code: string): Response {
 <style>:root{color-scheme:light dark}body{font:17px/1.5 system-ui;max-width:26rem;margin:18vh auto;padding:0 1.5rem;text-align:center}
 a{display:inline-block;margin:1rem 0;padding:.8rem 1.6rem;border-radius:99px;background:#e8730c;color:#fff;font-weight:600;text-decoration:none}
 code{font-size:1.2rem;letter-spacing:.05em}</style>
-<h1>Join a household</h1><p>Open this on an iPhone that has Timers.</p>
+<h1>Join a household</h1><p>Open this on a phone that has Timers.</p>
 <a href="baderechtimers://join/${code}">Open in Timers</a><p>Or type this code in the app:<br><code>${shown}</code></p></html>`,
     {
       headers: {
