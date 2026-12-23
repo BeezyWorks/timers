@@ -62,7 +62,8 @@ async function send() {
   sending = true
   while (waiting.length) {
     try {
-      take(await api.act(waiting[0]))
+      const sent = Date.now()
+      take(await api.act(waiting[0]), sent)
       waiting.shift()
     } catch (e) {
       // No signal: keep it and try again at the next poll.
@@ -75,11 +76,14 @@ async function send() {
   sending = false
 }
 
-function take(answer) {
+function take(answer, sent) {
   offline = false
   if (answer.seq < snapshot.seq) return
   snapshot = answer
-  skew = answer.now - Date.now()
+  // The server read its clock somewhere between asking and hearing back. Correct ours only if it falls outside that,
+  // or every answer would make the rings jump.
+  const [least, most] = [answer.now - Date.now(), answer.now - sent]
+  if (skew < least || skew > most) skew = (least + most) / 2
 }
 
 /** True if there is nobody signed in any more. */
@@ -103,8 +107,9 @@ async function load() {
       settings = saved ?? settings
     }
     if (waiting.length) return send()
+    const sent = Date.now()
     const answer = await api.timers()
-    if (!waiting.length) take(answer)
+    if (!waiting.length) take(answer, sent)
     render()
   } catch (e) {
     failed(e)
@@ -203,14 +208,23 @@ const icon = (name) => h('svg', { class: `icon ${name}`, viewBox: '0 0 24 24', '
 const button = (label, onclick, props, ...kids) => h('button', { type: 'button', onclick, ...props }, kids.length ? kids : label)
 const round = (label, name, onclick, tone = '') => button(null, onclick, { class: `round ${tone}`, 'aria-label': label, title: label }, icon(name) )
 
-function ring(fraction, paused) {
-  const length = 2 * Math.PI * 47
+const dashes = (fraction) => `${(fraction * 2 * Math.PI * 47).toFixed(2)} 400`
+function ring(fraction, t) {
+  const paused = isPaused(t)
   return h('svg', { class: `ring ${paused ? 'paused' : ''}`, viewBox: '0 0 100 100', 'aria-hidden': 'true' },
     h('circle', { class: 'track', cx: 50, cy: 50, r: 47 }),
     // Drawn anticlockwise from the top, so what is left empties clockwise.
-    fraction > 0 && h('circle', { class: 'arc', cx: 50, cy: 50, r: 47, transform: 'matrix(0 -1 -1 0 100 100)', 'stroke-dasharray': `${(fraction * length).toFixed(2)} 400` }))
+    fraction > 0 && h('circle', { class: 'arc', cx: 50, cy: 50, r: 47, transform: 'matrix(0 -1 -1 0 100 100)', 'stroke-dasharray': dashes(fraction), 'data-ends': !paused && t.endsAt, 'data-total': t.total }))
 }
 const fraction = (t) => Math.min(1, left(t, now()) / t.total)
+/** Moves the rings on every frame. `render` is too seldom for a short timer. */
+function sweep() {
+  for (const arc of document.querySelectorAll('.arc[data-ends]')) {
+    const next = dashes(fraction({ endsAt: +arc.dataset.ends, total: +arc.dataset.total }))
+    if (arc.getAttribute('stroke-dasharray') !== next) arc.setAttribute('stroke-dasharray', next)
+  }
+  requestAnimationFrame(sweep)
+}
 
 function seat(id, person) {
   const state = !person ? 'out' : person.dismissed ? 'stopped' : person.phones.some((p) => p.isSet) ? 'set' : 'waiting'
@@ -273,7 +287,7 @@ function timerCard(t) {
   const name = title(t)
   return h('section', { class: `timer ${isPaused(t) ? 'is-paused' : ''}`, key: t.id, 'aria-label': name },
     button(null, () => open({ kind: 'timer', id: t.id }), { class: 'face', 'aria-label': `${name}, ${words(Math.ceil(left(t, now()) / MINUTE) * MINUTE)} left${isPaused(t) ? ', paused' : ''}. Open` },
-      ring(fraction(t), isPaused(t)),
+      ring(fraction(t), t),
       h('span', { class: 'big' }, clock(t)),
       h('span', { class: 'label' }, h('span', { class: 'name' }, name), t.source && h('span', { class: 'dim source' }, `from ${t.source}`), t.shared && h('span', { class: 'dim source' }, 'shared'), seats(t)),
       h('span', { class: 'ends dim' }, isPaused(t) ? 'Paused' : [icon('bell'), timeOfDay(t.endsAt)])),
@@ -349,7 +363,7 @@ const SHEETS = {
     const [over, isMine] = [isOver(t, now()), t.owner === me.user.id]
     const saved = settings.presets.some((p) => p.label === t.label && p.total === t.total)
     return [title(t),
-      h('div', { class: `dial ${over ? 'over' : ''} ${isPaused(t) ? 'is-paused' : ''}` }, ring(over ? 1 : fraction(t), isPaused(t)), h('span', { class: 'big' }, clock(t)),
+      h('div', { class: `dial ${over ? 'over' : ''} ${isPaused(t) ? 'is-paused' : ''}` }, ring(over ? 1 : fraction(t), t), h('span', { class: 'big' }, clock(t)),
         h('span', { class: 'ends dim' }, over ? 'Time’s up' : isPaused(t) ? 'Paused' : [icon('bell'), timeOfDay(t.endsAt)])),
       over && t.rings ? stops(t) : h('div', { class: 'controls' },
         button('Cancel', () => cancel(t), { class: 'round big-round' }),
@@ -452,4 +466,5 @@ document.addEventListener('visibilitychange', load)
 addEventListener('online', load)
 setInterval(load, 5000)
 setInterval(() => { if (!document.hidden || me) render() }, 250)
+sweep()
 load()

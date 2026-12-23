@@ -72,7 +72,7 @@ main { grid-area: 2 / 2; padding: 8px 32px 40px; min-width: 0; display: flex; fl
 .face, .dial { position: relative; width: 100%; aspect-ratio: 1; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3cqi; text-align: center; padding: 12%; }
 .ring { position: absolute; inset: 0; width: 100%; height: 100%; }
 .ring circle { fill: none; stroke: var(--soft); stroke-width: 3; }
-.ring .arc { stroke: var(--flame); stroke-linecap: round; transition: stroke-dasharray 0.25s linear; }
+.ring .arc { stroke: var(--flame); stroke-linecap: round; }
 .ring.paused .arc { stroke: var(--dim); }
 .face .big { font-size: 22cqi; order: 1; }
 .face .label { font-size: max(16px, 6.4cqi); display: flex; flex-direction: column; align-items: center; max-width: 76%; }
