@@ -10,7 +10,7 @@ export function apply(timers, op, me) {
     if (timers.some((t) => t.id === op.id)) return timers
     const people = [me, ...(op.people ?? [])].map((id) => ({ id, dismissed: false, phones: [] }))
     return [...timers, {
-      id: op.id, label: op.label, owner: me, shared: op.shared, total: op.total, endsAt: op.endsAt, left: null, source: null, rings: true, people,
+      id: op.id, label: op.label, owner: me, shared: op.shared, total: op.total, endsAt: op.endsAt, left: null, source: null, rings: true, people, offeredBy: null, asked: [],
     }]
   }
   return timers.flatMap((old) => {
@@ -32,6 +32,7 @@ export function apply(timers, op, me) {
       case 'push': add(op.person); return [t]
       case 'ring':
         t.rings = op.on
+        t.offeredBy = null
         if (op.on) add(me)
         else t.people = t.people.filter((p) => p.id !== me)
         return t.shared || t.rings ? [t] : []

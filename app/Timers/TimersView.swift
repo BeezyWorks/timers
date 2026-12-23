@@ -99,6 +99,8 @@ struct TimersView: View {
     return List {
       ForEach(ringing) { t in RingingCard(timer: t) { selected = t.id } }
         .listRowSeparator(.hidden).listRowInsets(.init(top: 6, leading: 16, bottom: 6, trailing: 16))
+      ForEach(store.offers) { t in OfferCard(timer: t) }
+        .listRowSeparator(.hidden).listRowInsets(.init(top: 6, leading: 16, bottom: 6, trailing: 16))
       Notices().listRowSeparator(.hidden).listRowInsets(.init(top: 5, leading: 16, bottom: 5, trailing: 16))
       Group {
         ForEach(running) { t in TimerRow(timer: t) { selected = t.id } }

@@ -107,6 +107,22 @@ export async function createSession(request: Request, env: Env): Promise<Respons
   return Response.json({ ok: true }, { headers })
 }
 
+/** Deletes the account itself, for every Baderech app. Accounts wants a sign-in from the last day for this. */
+export async function deleteSignIn(request: Request, env: Env): Promise<void> {
+  const authorization = request.headers.get('authorization') ?? cookieToken(request, env)!
+  const url = `${env.AUTH_URL}/api/auth/delete-user`
+  const init = { method: 'POST', body: '{}', headers: { authorization, 'content-type': 'application/json', origin: env.PUBLIC_URL } }
+  const res = await (env.AUTH ? env.AUTH.fetch(url, init) : fetch(url, init))
+  if (!res.ok) {
+    const { code } = ((await res.json().catch(() => null)) ?? {}) as { code?: string }
+    if (code === 'SESSION_EXPIRED')
+      throw new HttpError(403, 'sign_in_again', 'To be sure it’s you, sign out, sign in again, and then delete your account.')
+    console.error('delete-user', res.status, code)
+    throw new HttpError(502, 'not_deleted', 'Your account wasn’t deleted. Try again in a minute.')
+  }
+  seen.delete(authorization)
+}
+
 export async function endSession(request: Request, env: Env): Promise<Response> {
   const authorization = cookieToken(request, env)
   if (authorization) {

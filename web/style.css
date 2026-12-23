@@ -96,6 +96,11 @@ main { grid-area: 2 / 2; padding: 8px 32px 40px; min-width: 0; display: flex; fl
 .ringing .what { display: grid; min-width: 0; }
 .ringing strong { font-size: 24px; overflow-wrap: anywhere; }
 .ringing .big { font-size: 44px; }
+.offer { background: var(--raised); border-radius: 28px; padding: 20px; width: 100%; max-width: 620px; align-self: center; }
+.offer .about { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.offer .what { display: grid; min-width: 0; }
+.offer strong { font-size: 24px; overflow-wrap: anywhere; }
+.offer .big { font-size: 38px; }
 .stops { display: flex; gap: 10px; }
 .ringing .first { background: #000; color: var(--alarm); }
 .ringing .second { background: #fff; color: #000; }
@@ -111,6 +116,19 @@ main { grid-area: 2 / 2; padding: 8px 32px 40px; min-width: 0; display: flex; fl
 .door { grid-column: 1 / -1; grid-row: 1 / -1; margin: auto; width: min(100% - 48px, 380px); display: grid; gap: 14px; justify-items: center; text-align: center; }
 .door img { border-radius: 22px; }
 .door p { margin-bottom: 12px; color: var(--dim); }
+
+a { color: var(--ember); }
+.links { display: flex; justify-content: center; gap: 24px; font-size: 15px; }
+.links a { padding: 10px 0; }
+
+/* About and privacy */
+.words { display: block; max-width: 40rem; margin: 0 auto; padding: 32px 24px 64px; line-height: 1.5; }
+.words > * + * { margin-top: 14px; }
+.words h2 { font-size: 21px; margin-top: 32px; }
+.words h3 { margin-top: 20px; }
+.words ul { padding-left: 22px; }
+.words li + li { margin-top: 6px; }
+.words .links { justify-content: flex-start; }
 
 /* Dialogs */
 dialog { border: 0; padding: 0; margin: auto; width: min(440px, 100vw - 24px); max-height: min(860px, 100dvh - 24px); border-radius: 30px; background: var(--raised); color: var(--text); overflow: auto; }

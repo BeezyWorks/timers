@@ -44,6 +44,13 @@ final class Account {
     forget()
   }
 
+  /// Deletes the Baderech account and what the timer server keeps. What rings here keeps ringing, as after signing out.
+  func delete() async throws {
+    struct Answer: Decodable, Sendable {}
+    let _: Answer = try await call("DELETE", "me")
+    forget()
+  }
+
   func refresh() async throws { keep(try await call("GET", "me")) }
 
   func leaveHousehold() async throws { keep(try await call("POST", "household/leave")) }

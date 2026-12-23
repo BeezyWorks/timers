@@ -1,6 +1,6 @@
-import type { User } from './auth'
+import { deleteSignIn, type User } from './auth'
 import { HttpError, type Env } from './env'
-import { beforeMoving } from './timers'
+import { beforeMoving, erase } from './timers'
 
 const INVITE_DAYS = 7
 /** No look-alikes (0/O, 1/I/L), since someone may read one out loud. */
@@ -133,6 +133,24 @@ export async function leaveHousehold(env: Env, user: User) {
     dropIfEmpty(env, from),
   ])
   return me(env, user)
+}
+
+/** Deletes the Baderech account, then everything here that belongs to it. */
+export async function deleteAccount(request: Request, env: Env, user: User) {
+  // First, because this is the part that can say no.
+  await deleteSignIn(request, env)
+  // Before the timers end, so their own phones aren't told to stop: what is set there still rings.
+  await env.DB.prepare('DELETE FROM devices WHERE user_id = ?').bind(user.id).run()
+  await erase(env, user)
+  const from = await householdOf(env, user)
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM settings WHERE user_id = ?').bind(user.id),
+    env.DB.prepare('DELETE FROM invites WHERE created_by = ?1 OR used_by = ?1').bind(user.id),
+    env.DB.prepare('DELETE FROM members WHERE user_id = ?').bind(user.id),
+    dropInvites(env, from),
+    dropIfEmpty(env, from),
+  ])
+  return { ok: true }
 }
 
 export async function saveDevice(env: Env, user: User, id: string, body: Record<string, unknown>) {

@@ -15,6 +15,7 @@ async function api(request: Request, env: Env, path: string): Promise<unknown> {
   if (route === 'GET /settings') return { settings: await timers.getSettings(env, user) }
   if (route === 'PUT /settings') return { settings: await timers.putSettings(env, user, await json()) }
   if (route === 'GET /me') return households.me(env, user)
+  if (route === 'DELETE /me') return households.deleteAccount(request, env, user)
   if (route === 'POST /invites') return households.createInvite(env, user)
   if (route === 'POST /household/leave') return households.leaveHousehold(env, user)
   const invite = /^\/invites\/([\w-]{8,40})(\/accept)?$/.exec(path)

@@ -38,6 +38,8 @@ enum Length {
 
 extension HouseTimer {
   var title: String { label.isEmpty ? Length.short(total / 1000) : label }
+  /// Whether this person has been asked and hasn't answered.
+  func isAsking(_ person: String) -> Bool { asked?.contains(person) ?? false }
   /// Whether turning it off for me leaves it there for someone. Otherwise that is just cancelling.
   @MainActor func canLeave(_ store: TimerStore) -> Bool { shared || !store.company(self).isEmpty }
 }

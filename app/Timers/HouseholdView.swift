@@ -9,6 +9,7 @@ struct HouseholdView: View {
   @State private var code = ""
   @State private var problem: String?
   @State private var confirmLeave = false
+  @State private var confirmDelete = false
   @State private var busy = false
 
   var body: some View {
@@ -17,6 +18,7 @@ struct HouseholdView: View {
         if let me = account.me { people(me) } else { Section { SignInView() } }
         timers
         if let me = account.me { rest(me) }
+        Section { NavigationLink("About and privacy") { AboutView() } }
         if let problem { Text(problem).foregroundStyle(.red) }
       }
       .navigationTitle(account.me == nil ? "Settings" : "Household").navigationBarTitleDisplayMode(.inline)
@@ -33,6 +35,11 @@ struct HouseholdView: View {
         }
       } message: {
         Text("You’ll stop getting their timers. You’ll need a new invite to come back.")
+      }
+      .confirmationDialog("Delete your account?", isPresented: $confirmDelete, titleVisibility: .visible) {
+        Button("Delete account", role: .destructive) { run { try await account.delete() } }
+      } message: {
+        Text("This deletes your Baderech account, for every Baderech app, and everything Sync Timers keeps about you. Timers you started end for everyone else. It can’t be undone.")
       }
       // Waits for the sign-in, which is on this same screen.
       .sheet(item: Binding { account.me == nil ? nil : account.invite } set: { account.invite = $0 }) { JoinView(code: $0).tint(.ember) }
@@ -75,6 +82,18 @@ struct HouseholdView: View {
         .tint(.flame)
       }
     }
+    if account.me != nil {
+      Section {
+        Toggle("Ask me before pushed timers ring", isOn: Binding { store.settings.askFirst } set: { on in
+          var settings = store.settings
+          settings.askFirst = on
+          store.save(settings)
+        })
+        .tint(.flame)
+      } footer: {
+        Text(store.settings.askFirst ? "When someone pushes you a timer, you can accept it or say no." : "When someone pushes you a timer, it rings for you.")
+      }
+    }
     // iPads don't vibrate.
     if UIDevice.current.userInterfaceIdiom == .phone {
       Section {
@@ -105,6 +124,7 @@ struct HouseholdView: View {
     } footer: {
       Text("Signed out, your timers still ring on this \(UIDevice.current.model).")
     }
+    Section { Button("Delete account", role: .destructive) { confirmDelete = true } }
   }
 
   private func reload() async {

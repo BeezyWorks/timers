@@ -25,8 +25,10 @@ the version is tagged, and the Mac mini builds that tag and uploads it to TestFl
 and show up in Ship Watch and as `ship/ios` statuses on the commit. By hand, on the mini: `scripts/ship-gui.sh vX.Y.Z`.
 The Worker and the web page are not part of this; `pnpm deploy:prod` in `server/` deploys them.
 
-Still to come: Control Center, iPhone widgets, Tavshil, and the frame. Before the App Store: deleting an account
-has to reach this server too.
+Still to come: Control Center, iPhone widgets, Tavshil, and the frame. Deleting an account here erases what this server
+keeps. Deleting it from another Baderech app doesn't reach this server yet: the accounts Worker only tells Tavshil.
+
+App Store links: `https://timers.baderech.app/privacy` for the policy and `/about` for support (`web/*.html`).
 
 ## The test app
 
@@ -44,6 +46,7 @@ push set the alarm in about a second, and another stopped it while it rang.
 - Dismissing a ring silences all of that person's devices. Other subscribers keep ringing.
 - Handing a timer to someone does not unsubscribe you.
 - New timers are private by default; the default can be changed.
+- Anyone can choose to be asked first. A timer pushed to them is then an offer: it rings only after they accept.
 
 ## Other apps
 

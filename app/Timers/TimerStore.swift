@@ -17,9 +17,20 @@ final class TimerStore {
   struct Settings: Codable, Equatable, Sendable {
     /// New timers are visible to the household.
     var sharedByDefault = false
+    /// Timers people push to me ring only after I accept them.
+    var askFirst = false
     var presets: [Preset] = [
       .init(label: "Rice", total: 18 * 60_000), .init(label: "Cookies", total: 12 * 60_000), .init(label: "Steak", total: 8 * 60_000),
     ]
+
+    init() {}
+    /// What was saved before a setting existed doesn't have it.
+    init(from decoder: any Decoder) throws {
+      let from = try decoder.container(keyedBy: CodingKeys.self)
+      sharedByDefault = try from.decode(Bool.self, forKey: .sharedByDefault)
+      askFirst = try from.decodeIfPresent(Bool.self, forKey: .askFirst) ?? false
+      presets = try from.decode([Preset].self, forKey: .presets)
+    }
   }
 
   private struct Snapshot: Codable, Sendable {
@@ -56,7 +67,9 @@ final class TimerStore {
   /// Running, paused or ringing for me.
   var mine: [HouseTimer] { timers.filter(\.rings) }
   /// Other people's, which I can see but don't ring here. A finished one is of no interest.
-  var household: [HouseTimer] { timers.filter { !$0.rings && !$0.isOver() } }
+  var household: [HouseTimer] { timers.filter { !$0.rings && $0.offeredBy == nil && !$0.isOver() } }
+  /// Ones people want to share with me, waiting for a yes or no.
+  var offers: [HouseTimer] { timers.filter { $0.offeredBy != nil && !$0.isOver() } }
 
   private var snapshot = Snapshot()
   private var waiting: [Op] = []
@@ -122,6 +135,30 @@ final class TimerStore {
   func push(_ id: String, to person: String) { change(Op(op: "push", id: id, person: person)) }
   /// Whether it rings on my devices.
   func setRings(_ id: String, _ on: Bool) { change(Op(op: "ring", id: id, on: on)) }
+
+  /// Yes or no to a timer someone wants to share.
+  func answer(_ id: String, _ yes: Bool) {
+    setRings(id, yes)
+    // The server names each notification after its timer.
+    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
+  }
+
+  /// The same from the notification's own buttons. The app may have just been started, and nobody is looking at it, so
+  /// a yes that didn't work has to say so.
+  func answerFromNotification(_ id: String, _ yes: Bool) async {
+    await refresh()
+    let name = timer(id)?.title
+    await fromLockScreen { $0.answer(id, yes) }
+    guard yes else { return }
+    let set = timer(id).map { $0.rings && !$0.isOver() } ?? false
+    guard !set || isOffline || problem != nil else { return }
+    let note = UNMutableNotificationContent()
+    note.title = name ?? "Timer"
+    note.body = problem ?? (isOffline ? "No signal, so this timer may not ring here. Open Sync Timers to check." : "That timer is already over.")
+    note.sound = vibrateOnly ? .init(named: .init(AlarmBook.silence)) : .default
+    problem = nil
+    try? await UNUserNotificationCenter.current().add(.init(identifier: UUID().uuidString, content: note, trigger: nil))
+  }
 
   /// This phone and its watch vibrate without a sound. Set per phone, not per person.
   private(set) var vibrateOnly = AlarmBook.vibrateOnly
@@ -227,7 +264,7 @@ final class TimerStore {
       (t.owner, t.shared, t.people) = ("", false, [.init(id: "", dismissed: false, phones: [])])
       return t
     }
-    settings.sharedByDefault = false
+    (settings.sharedByDefault, settings.askFirst) = (false, false)
     (snapshot, waiting, settingsWaiting) = (Snapshot(timers: kept), [], false)
     rebuild()
     keep()
@@ -380,6 +417,7 @@ final class TimerStore {
     case "push": if let person = op.person { ear(person) }
     case "ring":
       list[i].rings = op.on ?? false
+      list[i].offeredBy = nil
       if list[i].rings { ear(me) } else { list[i].people.removeAll { $0.id == me } }
       if !list[i].shared, list[i].people.isEmpty || !list[i].rings { list.remove(at: i) }
     case "dismiss":
@@ -402,10 +440,13 @@ final class TimerStore {
           rings: rings, people: me + people)
       }
       let dina = HouseTimer.Person(id: "dina", dismissed: false, phones: [.init(name: "iPhone", isSet: true)])
+      var offer = t("Kugel", 60, left: 48, owner: "dina", rings: false, with: [dina])
+      offer.offeredBy = "dina"
       let ringing = ProcessInfo.processInfo.arguments.contains("-ringing")
       snapshot = Snapshot(now: 1, timers: [
         t("Veggies", 20, left: ringing ? -0.1 : 13.4, with: [dina]), t("Rice", 18, left: 4.2, source: "Tavshil"), t("", 45, left: 31.5),
         t("Dough", 90, left: 62, paused: true, shared: true),
+        offer,
         t("Video games", 20, left: 8.7, owner: "dina", shared: true, rings: false, with: [dina]),
       ])
       if ProcessInfo.processInfo.arguments.contains("-signedout") {

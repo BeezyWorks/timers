@@ -18,7 +18,7 @@ let sending = false
 let offline = false
 /** The server's clock minus this one's. Every time below is the server's. */
 let skew = 0
-let settings = { sharedByDefault: false, presets: [['Rice', 18], ['Cookies', 12], ['Steak', 8]].map(([label, m]) => ({ id: newID(), label, total: m * MINUTE })) }
+let settings = { sharedByDefault: false, askFirst: false, presets: [['Rice', 18], ['Cookies', 12], ['Steak', 8]].map(([label, m]) => ({ id: newID(), label, total: m * MINUTE })) }
 /** What the dialog shows: { kind: 'new' | 'timer' | 'household' | 'presets', … } */
 let sheet = null
 /** A question on top of everything: { title, text, choices: [[label, action, isRed]] } */
@@ -192,6 +192,15 @@ async function join(code) {
   })
 }
 
+const deleteAccount = () => ask('Delete your account?',
+  'This deletes your Baderech account, for every Baderech app, and everything Sync Timers keeps about you. Timers you started end for everyone. It can’t be undone.', [
+    ['Delete account', () => attempt(async () => {
+      await api.deleteAccount()
+      failed({ status: 401 })
+      tell('Your account was deleted.')
+    }), true],
+  ])
+
 const signOut = () => attempt(async () => {
   await api.signOut()
   failed({ status: 401 })
@@ -297,6 +306,14 @@ function timerCard(t) {
       round(`${isPaused(t) ? 'Resume' : 'Pause'} ${name}`, isPaused(t) ? 'play' : 'pause', () => pause(t), 'orange')))
 }
 
+function offerCard(t) {
+  return h('section', { class: 'offer', key: t.id, 'aria-label': `${title(t)}, from ${nameOf(t.offeredBy)}` },
+    h('div', { class: 'about' },
+      h('span', { class: 'what' }, h('strong', null, title(t)), h('span', null, `${nameOf(t.offeredBy)} would like to share this timer with you`)),
+      h('span', { class: 'big' }, clock(t))),
+    h('div', { class: 'stops' }, button('Accept', () => setRings(t, true), { class: 'wide main' }), button('No thanks', () => setRings(t, false), { class: 'wide soft' })))
+}
+
 function silentRow(t) {
   return h('div', { class: 'silent', key: t.id },
     button(null, () => open({ kind: 'timer', id: t.id }), { class: 'about' }, h('span', { class: 'big' }, clock(t)), h('span', { class: 'dim' }, `${title(t)}, ${nameOf(t.owner)}’s`)),
@@ -308,7 +325,8 @@ function page() {
   const mine = all.filter((t) => t.rings)
   const over = mine.filter((t) => isOver(t, now()))
   const running = mine.filter((t) => !isOver(t, now()))
-  const silent = all.filter((t) => !t.rings && !isOver(t, now()))
+  const offers = all.filter((t) => t.offeredBy && !isOver(t, now()))
+  const silent = all.filter((t) => !t.rings && !t.offeredBy && !isOver(t, now()))
   const next = running.find((t) => !isPaused(t))
   document.title = over.length ? `Time’s up: ${title(over[0])}` : next ? `${clock(next)} ${title(next)}` : 'Timers'
   return [
@@ -318,6 +336,7 @@ function page() {
     h('main', null,
       !me.devices.length && h('p', { class: 'notice' }, 'This page never makes a sound. Sign in to Timers on an iPhone or iPad and your timers will ring there.'),
       over.map(ringingCard),
+      offers.map(offerCard),
       running.length > 0 && h('div', { class: `timers of-${Math.min(running.length, 3)}` }, running.map(timerCard)),
       !mine.length && h('div', { class: 'none' }, h('p', null, 'No timers'), h('p', { class: 'dim' }, 'Pick a time to start one.')),
       silent.length > 0 && h('section', { class: 'others' }, h('h2', null, 'Silent for you'), silent.map(silentRow))),
@@ -325,10 +344,13 @@ function page() {
   ]
 }
 
+const legal = () => [h('a', { href: '/about' }, 'About and help'), h('a', { href: '/privacy' }, 'Privacy policy')]
+
 const door = () => h('div', { class: 'door' }, h('img', { src: '/icon.png', alt: '', width: 96, height: 96 }), h('h1', null, 'Timers'),
   h('p', null, 'See and change your timers here. They ring on your iPhone and iPad.'),
   button('Continue with Apple', () => api.signIn('apple'), { class: 'wide second' }),
-  button('Continue with Google', () => api.signIn('google'), { class: 'wide soft' }))
+  button('Continue with Google', () => api.signIn('google'), { class: 'wide soft' }),
+  h('p', { class: 'links' }, legal()))
 
 // The dialogs
 
@@ -375,11 +397,12 @@ const SHEETS = {
         h('div', { class: 'group' }, me.household.members.map((m) => {
           const person = t.people.find((p) => p.id === m.id)
           const isMe = m.id === me.user.id
-          return h('div', { class: 'line', key: m.id }, seat(m.id, person), h('span', { class: 'grow' }, isMe ? 'You' : m.name, h('small', null, status(person))),
+          const asked = t.asked?.includes(m.id)
+          return h('div', { class: 'line', key: m.id }, seat(m.id, person), h('span', { class: 'grow' }, isMe ? 'You' : m.name, h('small', null, asked ? 'Asked, no answer yet' : status(person))),
             isMe ? (t.shared || company(t).length > 0) && !over && h('input', {
               type: 'checkbox', role: 'switch', 'aria-label': 'Ring for me', checked: t.rings,
               onchange: (e) => { if (e.target.checked) setRings(t, true); else { turnOffMine(t); render() } },
-            }) : (!person || person.dismissed) && !over && button('Push', () => change({ op: 'push', id, person: m.id }), { class: 'pill orange', 'aria-label': `Push to ${m.name}` }))
+            }) : !asked && (!person || person.dismissed) && !over && button('Push', () => change({ op: 'push', id, person: m.id }), { class: 'pill orange', 'aria-label': `Push to ${m.name}` }))
         })),
         h('div', { class: 'group' }, isMine
           ? toggle('Show to the household', t.shared, (shared) => change({ op: 'share', id, shared }))
@@ -400,7 +423,9 @@ const SHEETS = {
     h('p', { class: 'foot' }, 'People here can push timers to each other and see the ones that aren’t private.'),
     h('div', { class: 'group' },
       button(null, () => open({ kind: 'presets' }), { class: 'line' }, h('span', { class: 'grow' }, 'Presets'), h('span', { class: 'dim' }, settings.presets.length)),
-      others().length > 0 && toggle('Show new timers to the household', settings.sharedByDefault, (sharedByDefault) => saveSettings({ ...settings, sharedByDefault }))),
+      others().length > 0 && toggle('Show new timers to the household', settings.sharedByDefault, (sharedByDefault) => saveSettings({ ...settings, sharedByDefault })),
+      toggle('Ask me before pushed timers ring', settings.askFirst === true, (askFirst) => saveSettings({ ...settings, askFirst }))),
+    h('p', { class: 'foot' }, settings.askFirst ? 'When someone pushes you a timer, you can accept it or say no.' : 'When someone pushes you a timer, it rings for you.'),
     h('h3', null, 'Rings on'),
     h('div', { class: 'group' }, me.devices.length ? me.devices.map((d) => h('div', { class: 'line', key: d.id }, h('span', { class: 'grow' }, d.name), !d.canPush && h('span', { class: 'dim' }, 'No push yet')))
       : h('div', { class: 'line dim' }, 'No devices yet')),
@@ -410,7 +435,9 @@ const SHEETS = {
         h('button', { type: 'submit', class: 'pill orange', disabled: (s.code ?? '').replace(/[^A-Za-z0-9]/g, '').length !== 12 }, 'Join'))),
     h('div', { class: 'group' },
       others().length > 0 && button('Leave household', () => ask('Leave this household?', 'You’ll stop seeing each other’s timers.', [['Leave', () => attempt(async () => { me = await api.leave(); snapshot = { now: 0, seq: -1, timers: [] }; load() }), true]]), { class: 'line red' }),
-      button('Sign out', signOut, { class: 'line red' }))],
+      button('Sign out', signOut, { class: 'line red' }),
+      button('Delete account', deleteAccount, { class: 'line red' })),
+    h('p', { class: 'links' }, legal())],
 
   presets: (s) => {
     s.draft ??= settings.presets.map((p) => ({ ...p }))

@@ -26,6 +26,10 @@ struct HouseTimer: Codable, Identifiable, Equatable, Sendable {
   var rings: Bool
   /// Everyone it rings for.
   var people: [Person]
+  /// Who wants to share it with me, until I answer. It doesn't ring here before that.
+  var offeredBy: String?
+  /// Everyone who hasn't answered yet.
+  var asked: [String]?
 
   var isPaused: Bool { endsAt == nil }
   var endDate: Date? { endsAt.map { Date(timeIntervalSince1970: $0 / 1000) } }

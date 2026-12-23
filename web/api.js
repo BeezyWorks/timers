@@ -33,6 +33,7 @@ const server = {
   previewInvite: (code) => call('GET', `/v1/invites/${code}`),
   join: (code) => call('POST', `/v1/invites/${code}/accept`),
   leave: () => call('POST', '/v1/household/leave'),
+  deleteAccount: () => call('DELETE', '/v1/me'),
   signIn: (provider) => location.assign(`/sign-in/${provider}`),
   signOut: () => call('DELETE', '/session'),
 }

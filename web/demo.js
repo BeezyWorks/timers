@@ -6,7 +6,7 @@ const min = 60_000
 const person = (id, ...phones) => ({ id, dismissed: false, phones: phones.map((name) => ({ name, isSet: true })) })
 const timer = (label, total, minutes, more = {}) => ({
   id: crypto.randomUUID().toUpperCase(), label, owner: 'me', shared: false, total: total * min, endsAt: Date.now() + minutes * min, left: null,
-  source: null, rings: true, people: [person('me', 'iPhone')], ...more,
+  source: null, rings: true, people: [person('me', 'iPhone')], offeredBy: null, asked: [], ...more,
 })
 
 let signedIn = kind !== 'signed-out'
@@ -17,6 +17,7 @@ let timers = kind === 'empty' ? [] : [
   timer('Veggies', 20, kind === 'ringing' ? -0.1 : 13.4, { people: [person('me', 'iPhone'), person('dina', 'iPhone')] }),
   timer('Rice', 18, 4.2, { source: 'Tavshil' }),
   timer('', 45, 31.5),
+  timer('Kugel', 60, 48, { owner: 'dina', rings: false, offeredBy: 'dina', asked: ['me'], people: [person('dina', 'iPhone')] }),
   timer('Dough', 90, 0, { shared: true, endsAt: null, left: 62 * min }),
   timer('Video games', 20, 8.7, { owner: 'dina', shared: true, rings: false, people: [person('dina', 'iPhone')] }),
 ]
@@ -50,5 +51,6 @@ export const demo = {
     return me()
   }),
   signIn: () => location.assign('?demo'),
+  deleteAccount: async () => { signedIn = false },
   signOut: async () => { signedIn = false },
 }

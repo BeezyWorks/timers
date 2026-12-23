@@ -46,6 +46,9 @@ export default defineConfig(async () => ({
               return new Response('{}', { headers: { 'set-auth-token': token.slice(5) } })
             }
             const id = request.headers.get('authorization')?.replace('Bearer ', '')
+            // Eve signed in long ago.
+            if (request.url.endsWith('/delete-user'))
+              return id === 'eve' ? Response.json({ code: 'SESSION_EXPIRED' }, { status: 400 }) : Response.json({ success: true })
             if (id === 'outage') return new Response('', { status: 502 })
             if (!id || id === 'expired') return new Response('null')
             return Response.json({ user: { id, name: id[0].toUpperCase() + id.slice(1) } })

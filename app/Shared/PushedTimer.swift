@@ -35,3 +35,18 @@ struct PushedTimer: Sendable {
     _ = try? await URLSession.shared.data(for: request)
   }
 }
+
+/// Someone wants to share a timer with a person who asked to be asked. It sets nothing until they say yes.
+struct PushedOffer: Sendable {
+  /// The notification's category, and its two buttons.
+  static let category = "offer", accept = "accept", decline = "decline"
+  var id: String
+  var user: String
+
+  init?(_ userInfo: [AnyHashable: Any]) {
+    guard let o = userInfo["offer"] as? [String: Any], let id = o["id"] as? String, let user = o["user"] as? String else { return nil }
+    (self.id, self.user) = (id, user)
+  }
+
+  var isForMe: Bool { UserDefaults(suiteName: AlarmBook.group)?.string(forKey: "user") == user }
+}

@@ -110,7 +110,7 @@ struct ManageView: View {
       if !type.isAccessibilitySize { Seat(name: member.name, state: .init(person, isMe: isMe)) }
       VStack(alignment: .leading, spacing: 1) {
         Text(isMe ? "You" : member.name)
-        Text(person.map { store.status($0, isMe: isMe) } ?? "Doesn’t ring").font(.subheadline).foregroundStyle(.secondary)
+        Text(timer.isAsking(member.id) ? "Asked, no answer yet" : person.map { store.status($0, isMe: isMe) } ?? "Doesn’t ring").font(.subheadline).foregroundStyle(.secondary)
       }
     }
     .accessibilityElement(children: .combine)
@@ -126,7 +126,7 @@ struct ManageView: View {
       HStack {
         who
         Spacer()
-        if person == nil || person?.dismissed == true {
+        if !timer.isAsking(member.id), person == nil || person?.dismissed == true {
           Button("Push") { store.push(timer.id, to: member.id) }
             .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(.ember).frame(minHeight: 44).accessibilityLabel("Push to \(member.name)")
         }

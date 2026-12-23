@@ -11,7 +11,10 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
   ) {
     content = request.content.mutableCopy() as? UNMutableNotificationContent
     deliver = handler
-    guard let push = PushedTimer(request.content.userInfo) else { return finish() }
+    guard let push = PushedTimer(request.content.userInfo) else {
+      if AlarmBook.vibrateOnly, content?.sound != nil { content?.sound = .init(named: .init(AlarmBook.silence)) }
+      return finish()
+    }
     Task { [self] in
       do { try await push.act() } catch {
         content?.body += ". This phone couldn’t set the alarm. Open Timers to allow alarms."

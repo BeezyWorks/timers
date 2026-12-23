@@ -24,7 +24,7 @@ async function pushes(n: number) {
   await vi.waitFor(async () => { await read(); if (got.length < n) throw new Error(`${got.length} of ${n} pushes`) }, { timeout: 3000 })
   await new Promise((r) => setTimeout(r, 60))
   await read()
-  return got.map((p) => ({ to: p.token, kind: p.timer.kind, body: p.aps.alert.body, loud: p.aps.sound !== undefined, timer: p.timer }))
+  return got.map((p) => ({ to: p.token, kind: p.timer?.kind ?? 'offer', body: p.aps.alert.body, loud: p.aps.sound !== undefined, timer: p.timer }))
     .sort((a, b) => a.to.localeCompare(b.to))
 }
 const brief = (list: Awaited<ReturnType<typeof pushes>>) => list.map((p) => `${p.to} ${p.kind}${p.loud ? '!' : ''}`)
@@ -175,11 +175,87 @@ it('finds development phones and forgets dead ones', async () => {
 })
 
 it('keeps presets, and turns away nonsense', async () => {
-  const settings = { sharedByDefault: true, presets: [{ id: crypto.randomUUID().toUpperCase(), label: 'Cookies', total: 12 * MIN }] }
+  const settings = { sharedByDefault: true, askFirst: false, presets: [{ id: crypto.randomUUID().toUpperCase(), label: 'Cookies', total: 12 * MIN }] }
   await call('ari', 'PUT', '/settings', settings)
   expect((await call('ari', 'GET', '/settings')).body.settings).toEqual(settings)
   expect((await call('dina', 'GET', '/settings')).body.settings).toBe(null)
   for (const body of [{}, { op: 'start' }, start({ total: -1 }), start({ endsAt: 'soon' }), start({ shared: 1 }), { op: 'time', id: start().id, at: 1, total: 5 }])
     expect((await op('ari', body)).status).toBe(400)
   expect((await op('ari', start({ endsAt: Date.now() - 1 }))).body.error).toBe('over')
+})
+
+const askDina = (askFirst?: boolean) => call('dina', 'PUT', '/settings', { sharedByDefault: false, askFirst, presets: [] })
+
+it('asks someone who wants to be asked, and rings for them only after a yes', async () => {
+  await askDina(true)
+  // An older app saves settings without knowing about this one.
+  expect((await askDina()).body.settings.askFirst).toBe(true)
+  const t = start({ label: '', people: ['dina'] })
+  await op('ari', t, device.a1)
+  const sent = await pushes(2)
+  expect(brief(sent)).toEqual(['a2 on', 'd1 offer!'])
+  expect(sent[1].body).toBe('Ari would like to share this timer with you')
+  // Nothing an older app would set an alarm for.
+  expect(sent[1].timer).toBeUndefined()
+  expect(sent[0].timer.others).toBe(false)
+  expect((await list('dina'))[0]).toMatchObject({ rings: false, offeredBy: 'ari' })
+  expect((await list('ari'))[0]).toMatchObject({ asked: ['dina'], offeredBy: null, people: [{ id: 'ari' }] })
+  // Asking twice doesn't nag.
+  await op('ari', { op: 'push', id: t.id, person: 'dina' }, device.a1)
+  await op('dina', { op: 'ring', id: t.id, on: true }, device.d1)
+  expect(brief(await pushes(2))).toEqual(['a1 on', 'a2 on'])
+  expect((await list('dina'))[0]).toMatchObject({ rings: true, offeredBy: null, asked: [] })
+})
+
+it('takes no for an answer, and can ask again', async () => {
+  await askDina(true)
+  const t = start()
+  await op('ari', t, device.a1)
+  await op('ari', { op: 'push', id: t.id, person: 'dina' }, device.a1)
+  expect(brief(await pushes(2))).toEqual(['a2 on', 'd1 offer!'])
+  await op('dina', { op: 'ring', id: t.id, on: false })
+  // Her other devices take the question down; Ari's alarms are as they were.
+  expect(brief(await pushes(1))).toEqual(['d1 off'])
+  expect(await list('dina')).toEqual([])
+  expect((await list('ari'))[0].asked).toEqual([])
+  await op('ari', { op: 'push', id: t.id, person: 'dina' }, device.a1)
+  expect(brief(await pushes(1))).toEqual(['d1 offer!'])
+  // Cancelling takes the question away.
+  await op('ari', { op: 'cancel', id: t.id }, device.a1)
+  expect(brief(await pushes(2))).toEqual(['a2 off', 'd1 off'])
+  expect(await list('dina')).toEqual([])
+})
+
+it('drops a question nobody answered in time, and doesn’t ring', async () => {
+  await askDina(true)
+  const t = start({ people: ['dina'], endsAt: Date.now() + 400 })
+  await op('ari', t, device.a1)
+  await pushes(2)
+  await new Promise((r) => setTimeout(r, 450))
+  await runDurableObjectAlarm(await box())
+  expect(brief(await pushes(3))).toEqual(['a1 ring!', 'a2 ring!', 'd1 off'])
+  expect(await list('dina')).toEqual([])
+  expect((await op('ari', { op: 'push', id: t.id, person: 'dina' })).body.error).toBe('over')
+})
+
+it('deletes an account and everything of theirs, and leaves the rest of the household alone', async () => {
+  const [his, hers] = [start({ people: ['dina'] }), start({ people: ['ari'] })]
+  await op('ari', his, device.a1)
+  await op('dina', hers, device.d1)
+  await call('ari', 'PUT', '/settings', { presets: [] })
+  await call('ari', 'POST', '/invites')
+  await pushes(4)
+  expect((await call('ari', 'DELETE', '/me')).status).toBe(200)
+  // Her phone stops his timer, and hers no longer rings for him. His phones are left as they are.
+  expect(brief(await pushes(2))).toEqual(['d1 off', 'd1 on'])
+  expect(await list('dina')).toMatchObject([{ id: hers.id, people: [{ id: 'dina' }] }])
+  expect((await call('dina', 'GET', '/me')).body.household.members).toEqual([{ id: 'dina', name: 'Dina' }])
+  for (const [table, column] of [['devices', 'user_id'], ['settings', 'user_id'], ['members', 'user_id'], ['invites', 'created_by']])
+    expect((await db.prepare(`SELECT * FROM ${table} WHERE ${column} = 'ari'`).all()).results).toEqual([])
+})
+
+it('deletes nothing if accounts wants a newer sign-in', async () => {
+  await call('eve', 'PUT', '/settings', { presets: [] })
+  expect((await call('eve', 'DELETE', '/me')).body.error).toBe('sign_in_again')
+  expect((await call('eve', 'GET', '/settings')).body.settings).not.toBe(null)
 })

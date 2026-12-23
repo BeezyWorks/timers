@@ -33,6 +33,11 @@ struct BoardView: View {
           ForEach(ringing) { t in RingingCard(timer: t) { toggle(t) } }
         }
       }
+      if !store.offers.isEmpty {
+        LazyVGrid(columns: columns(store.offers.count, in: width, atLeast: 320, atMost: 620), spacing: 16) {
+          ForEach(store.offers) { t in OfferCard(timer: t) }
+        }
+      }
       if !running.isEmpty {
         // A few timers get big rings. More make them smaller, but never too small to read from the stove.
         LazyVGrid(columns: columns(running.count, in: width, atLeast: 230, atMost: 400), spacing: 36) {

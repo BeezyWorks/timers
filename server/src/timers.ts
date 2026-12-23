@@ -24,6 +24,11 @@ export async function beforeMoving(env: Env, user: User) {
   await from.removePerson(user)
 }
 
+/** Their account is gone: end their timers, and take them off other people's. */
+export async function erase(env: Env, user: User) {
+  await box(env, await householdOf(env, user)).erasePerson(user)
+}
+
 export async function receipt(env: Env, code: string) {
   const [id] = code.split('.')
   await env.TIMERS.get(env.TIMERS.idFromString(id)).receipt(code)
@@ -36,8 +41,12 @@ export async function getSettings(env: Env, user: User) {
 
 export async function putSettings(env: Env, user: User, body: Record<string, unknown>) {
   const presets = Array.isArray(body.presets) ? body.presets.slice(0, 60) : bad()
+  // An app from before this setting doesn't send it, and must not turn it off.
+  const askFirst = body.askFirst === undefined ? (await getSettings(env, user))?.askFirst === true : body.askFirst === true
   const data = {
     sharedByDefault: body.sharedByDefault === true,
+    /** Other people's timers ring for this person only after a yes. */
+    askFirst,
     presets: presets.map((p) => ({ id: uuid(p?.id), label: label(p?.label), total: total(p?.total) })),
   }
   await env.DB.prepare('INSERT INTO settings VALUES (?1, ?2) ON CONFLICT DO UPDATE SET data = ?2').bind(user.id, JSON.stringify(data)).run()

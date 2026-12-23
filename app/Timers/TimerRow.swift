@@ -132,6 +132,42 @@ struct RingingCard: View {
   }
 }
 
+/// A timer someone wants to share. It rings here only after a yes.
+struct OfferCard: View {
+  @Environment(TimerStore.self) private var store
+  @Environment(\.dynamicTypeSize) private var type
+  @ScaledMetric(relativeTo: .largeTitle) private var digits = 38.0
+  var timer: HouseTimer
+
+  var body: some View {
+    let big = type.isAccessibilitySize
+    let about = big ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+    let answers = big ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+    let line = "\(store.name(timer.offeredBy ?? "")) would like to share this timer with you"
+    VStack(alignment: .leading, spacing: 18) {
+      about {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(timer.title).font(.title2.bold()).lineLimit(2)
+          Text(line).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        Ticking(timer: timer) { now in
+          Text(Length.clock(timer.remaining(at: now))).font(.system(size: min(digits, 60), weight: .light)).monospacedDigit().lineLimit(1)
+        }
+        .fixedSize()
+      }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("\(timer.title), \(Length.spoken(timer.remaining())) left. \(line)")
+      answers {
+        Button("Accept") { store.answer(timer.id, true) }.buttonStyle(WideButton.main)
+        Button("No thanks") { store.answer(timer.id, false) }.buttonStyle(WideButton.quiet)
+      }
+    }
+    .padding(20)
+    .background(.primary.opacity(0.08), in: .rect(cornerRadius: 30, style: .continuous))
+  }
+}
+
 /// Alone there is one Stop. With others still ringing there are two, in the words the alarm itself uses.
 struct StopButtons: View {
   @Environment(TimerStore.self) private var store
@@ -228,7 +264,7 @@ struct TimerMenu: View {
     Button("Add 1 minute", systemImage: "plus") { store.add(60, to: timer.id) }
     Button("Add 5 minutes", systemImage: "plus") { store.add(300, to: timer.id) }
     Section {
-      ForEach(store.others.filter { o in !timer.people.contains { $0.id == o.id && !$0.dismissed } }) { p in
+      ForEach(store.others.filter { o in !timer.isAsking(o.id) && !timer.people.contains { $0.id == o.id && !$0.dismissed } }) { p in
         Button("Push to \(p.name)", systemImage: "arrow.up.forward") { store.push(timer.id, to: p.id) }
       }
     }

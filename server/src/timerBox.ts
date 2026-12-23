@@ -27,6 +27,8 @@ type Row = {
 }
 /** Someone the timer rings for. */
 type Ear = { timerId: string; userId: string; dismissed: number }
+/** Someone who asked to be asked, and hasn't answered yet. It doesn't ring for them. */
+type Offer = { timerId: string; userId: string; fromUser: string }
 type Phone = { id: string; userId: string; name: string; token: string }
 
 /** What a phone or web page can ask for. Times are epoch ms. `at` is when the person did it, which may be before now. */
@@ -54,6 +56,7 @@ export class TimerBox extends DurableObject<Env> {
         total INTEGER NOT NULL, endsAt INTEGER, left INTEGER, rang INTEGER NOT NULL DEFAULT 0, changedAt INTEGER NOT NULL, source TEXT);
       CREATE TABLE IF NOT EXISTS ears (timerId TEXT NOT NULL, userId TEXT NOT NULL, dismissed INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (timerId, userId));
+      CREATE TABLE IF NOT EXISTS offers (timerId TEXT NOT NULL, userId TEXT NOT NULL, fromUser TEXT NOT NULL, PRIMARY KEY (timerId, userId));
       CREATE TABLE IF NOT EXISTS receipts (code TEXT PRIMARY KEY, timerId TEXT NOT NULL, deviceId TEXT NOT NULL, userId TEXT NOT NULL,
         name TEXT NOT NULL, seq INTEGER NOT NULL, isSet INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS ended (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
@@ -64,10 +67,11 @@ export class TimerBox extends DurableObject<Env> {
 
   private timer = (id: string) => this.sql.exec<Row>('SELECT * FROM timers WHERE id = ?', id).toArray()[0] as Row | undefined
   private ears = (id: string) => this.sql.exec<Ear>('SELECT * FROM ears WHERE timerId = ?', id).toArray()
+  private offers = (id: string) => this.sql.exec<Offer>('SELECT * FROM offers WHERE timerId = ?', id).toArray()
   private seq = () => this.sql.exec<{ seq: number }>('SELECT seq FROM counter').one().seq
   private bump = () => this.sql.exec<{ seq: number }>('UPDATE counter SET seq = seq + 1 RETURNING seq').one().seq
 
-  private canSee = (t: Row, user: string) => Boolean(t.shared) || this.ears(t.id).some((e) => e.userId === user)
+  private canSee = (t: Row, user: string) => Boolean(t.shared) || [...this.ears(t.id), ...this.offers(t.id)].some((e) => e.userId === user)
 
   /** Everything this person may see. `seq` rises with every change, so a phone can tell old news from new. */
   snapshot(user: string) {
@@ -78,7 +82,9 @@ export class TimerBox extends DurableObject<Env> {
       timers: this.sql.exec<Row>('SELECT * FROM timers ORDER BY endsAt IS NULL, endsAt, id').toArray().flatMap((t) => {
         const ears = this.ears(t.id)
         const mine = ears.find((e) => e.userId === user)
-        if (!t.shared && !mine) return []
+        const offers = this.offers(t.id)
+        const offer = offers.find((o) => o.userId === user)
+        if (!t.shared && !mine && !offer) return []
         const phones = this.sql
           .exec<{ userId: string; name: string; isSet: number }>(
             'SELECT userId, name, MAX(isSet) AS isSet FROM receipts WHERE timerId = ? GROUP BY deviceId ORDER BY name', t.id)
@@ -87,6 +93,10 @@ export class TimerBox extends DurableObject<Env> {
           id: t.id, label: t.label, owner: t.owner, shared: Boolean(t.shared), total: t.total,
           endsAt: t.endsAt, left: t.left, source: t.source,
           rings: Boolean(mine && !mine.dismissed),
+          /** Who wants to share it with me, until I answer. */
+          offeredBy: offer?.fromUser ?? null,
+          /** Everyone who hasn't answered yet. */
+          asked: offers.map((o) => o.userId),
           people: ears.map((e) => ({
             id: e.userId, dismissed: Boolean(e.dismissed),
             phones: phones.filter((p) => p.userId === e.userId).map((p) => ({ name: p.name, isSet: Boolean(p.isSet) })),
@@ -108,8 +118,10 @@ export class TimerBox extends DurableObject<Env> {
       if (!people) return refuse('person', 'That person isn’t in your household.')
       this.sql.exec('INSERT INTO timers (id, label, owner, shared, total, endsAt, changedAt, source) VALUES (?,?,?,?,?,?,?,?)',
         op.id, op.label, user.id, op.shared ? 1 : 0, op.total, op.endsAt, Math.min(op.at, now), op.source ?? null)
-      for (const p of new Set([user.id, ...people])) this.sql.exec('INSERT INTO ears (timerId, userId) VALUES (?,?)', op.id, p)
-      await this.changed(op.id, user, fromDevice, people)
+      for (const p of new Set([user.id, ...people.ring])) this.sql.exec('INSERT INTO ears (timerId, userId) VALUES (?,?)', op.id, p)
+      for (const p of people.ask) this.sql.exec('INSERT INTO offers VALUES (?,?,?)', op.id, p, user.id)
+      await this.changed(op.id, user, fromDevice, people.ring)
+      this.offer(op.id, user, people.ask)
       return { ok: true }
     }
 
@@ -146,20 +158,39 @@ export class TimerBox extends DurableObject<Env> {
         if (!people) return refuse('person', 'That person isn’t in your household.')
         // Reading the household let other requests in, so the timer may have ended.
         if (!this.timer(t.id)) return { ok: true }
+        if (people.ask.length) {
+          if (t.endsAt !== null && t.endsAt <= Date.now()) return refuse('over', 'That timer already ended.')
+          const waiting = this.offers(t.id).some((o) => o.userId === op.person)
+          if (waiting || this.ears(t.id).some((e) => e.userId === op.person && !e.dismissed)) return { ok: true }
+          this.sql.exec('INSERT INTO offers VALUES (?,?,?)', t.id, op.person, user.id)
+          this.bump()
+          this.offer(t.id, user, people.ask)
+          return { ok: true }
+        }
+        // They may have been asked before they stopped wanting to be.
+        this.sql.exec('DELETE FROM offers WHERE timerId = ? AND userId = ?', t.id, op.person)
         this.sql.exec('INSERT INTO ears (timerId, userId) VALUES (?,?) ON CONFLICT DO UPDATE SET dismissed = 0', t.id, op.person)
         // Everyone, since the others' alarms now need a Stop all button.
-        await this.changed(t.id, user, fromDevice, people)
+        await this.changed(t.id, user, fromDevice, people.ring)
         return { ok: true }
       }
-      case 'ring':
+      case 'ring': {
+        // Also the answer to an offer.
+        const asked = this.offers(t.id).some((o) => o.userId === user.id)
+        this.sql.exec('DELETE FROM offers WHERE timerId = ? AND userId = ?', t.id, user.id)
         if (op.on) this.sql.exec('INSERT OR IGNORE INTO ears (timerId, userId) VALUES (?,?)', t.id, user.id)
         else if (mine) {
           this.sql.exec('DELETE FROM ears WHERE timerId = ? AND userId = ?', t.id, user.id)
           // A private timer that rings for nobody would be invisible to everyone.
           if (!t.shared && !this.ears(t.id).length) return this.end(t, user, fromDevice, [user.id])
+        } else if (asked) {
+          // A no changes nobody else's alarm.
+          await this.changed(t.id, user, fromDevice, [], [user.id])
+          return { ok: true }
         }
         await this.changed(t.id, user, fromDevice, [], [...new Set([user.id, ...this.ears(t.id).map((e) => e.userId)])])
         return { ok: true }
+      }
       case 'dismiss':
         // It must be this ring: someone may have added time since.
         if (!mine || t.endsAt === null || Math.abs(t.endsAt - op.endsAt) > 1000) return { ok: true }
@@ -186,10 +217,18 @@ export class TimerBox extends DurableObject<Env> {
 
   /** Someone left: other people's timers stop ringing for them. */
   async removePerson(user: User) {
-    for (const { timerId } of this.sql.exec<Ear>('SELECT * FROM ears WHERE userId = ?', user.id).toArray()) {
+    const theirs = this.sql.exec<{ timerId: string }>('SELECT timerId FROM ears WHERE userId = ?1 UNION SELECT timerId FROM offers WHERE userId = ?1', user.id)
+    for (const { timerId } of theirs.toArray()) {
       const t = this.timer(timerId)
       if (t) await this.act(user, null, { op: 'ring', id: t.id, on: false })
     }
+  }
+
+  /** Someone deleted their account: their own timers end for everyone. */
+  async erasePerson(user: User) {
+    for (const t of this.sql.exec<Row>('SELECT * FROM timers WHERE owner = ?', user.id).toArray())
+      await this.end(t, user, null, this.ears(t.id).map((e) => e.userId))
+    await this.removePerson(user)
   }
 
   override async alarm() {
@@ -198,6 +237,12 @@ export class TimerBox extends DurableObject<Env> {
       if (!t.rang) {
         this.sql.exec('UPDATE timers SET rang = 1 WHERE id = ?', t.id)
         this.ctx.waitUntil(this.tell(t, this.ears(t.id).filter((e) => !e.dismissed).map((e) => e.userId), null, 'ring', 'Time’s up'))
+        const late = this.offers(t.id).map((o) => o.userId)
+        if (late.length) {
+          this.sql.exec('DELETE FROM offers WHERE timerId = ?', t.id)
+          this.bump()
+          this.ctx.waitUntil(this.tell(t, late, null, 'off', 'It ended before you answered'))
+        }
       } else if (t.endsAt! + RING_FOR <= now) {
         await this.end(t, null, null, this.ears(t.id).map((e) => e.userId))
       }
@@ -214,18 +259,24 @@ export class TimerBox extends DurableObject<Env> {
     else await this.ctx.storage.setAlarm(at)
   }
 
-  /** The given ids if every one is in the caller's household, else null. */
-  private async members(user: string, ids: string[]): Promise<string[] | null> {
+  /** The given people, by whether it may just ring for them or they want to be asked. Null if one isn't in the caller's household. */
+  private async members(user: string, ids: string[]): Promise<{ ring: string[]; ask: string[] } | null> {
     const others = [...new Set(ids)].filter((id) => id !== user)
-    if (!others.length) return []
+    if (!others.length) return { ring: [], ask: [] }
     const { results } = await this.env.DB.prepare(
-      'SELECT user_id AS id FROM members WHERE household_id = (SELECT household_id FROM members WHERE user_id = ?)',
-    ).bind(user).all<{ id: string }>()
-    return others.every((id) => results.some((r) => r.id === id)) ? others : null
+      `SELECT m.user_id AS id, json_extract(s.data, '$.askFirst') AS asks FROM members m LEFT JOIN settings s ON s.user_id = m.user_id
+       WHERE m.household_id = (SELECT household_id FROM members WHERE user_id = ?)`,
+    ).bind(user).all<{ id: string; asks: number | null }>()
+    if (!others.every((id) => results.some((r) => r.id === id))) return null
+    const asks = (id: string) => Boolean(results.find((r) => r.id === id)!.asks)
+    return { ring: others.filter((id) => !asks(id)), ask: others.filter(asks) }
   }
 
   private async end(t: Row, by: User | null, fromDevice: string | null, tell: string[]): Promise<{ ok: true }> {
+    // Their question goes away too.
+    tell = [...new Set([...tell, ...this.offers(t.id).map((o) => o.userId)])]
     this.sql.exec('DELETE FROM timers WHERE id = ?', t.id)
+    this.sql.exec('DELETE FROM offers WHERE timerId = ?', t.id)
     this.sql.exec('DELETE FROM ears WHERE timerId = ?', t.id)
     this.sql.exec('DELETE FROM receipts WHERE timerId = ?', t.id)
     this.sql.exec('INSERT OR REPLACE INTO ended VALUES (?, ?)', t.id, Date.now())
@@ -233,6 +284,10 @@ export class TimerBox extends DurableObject<Env> {
     await this.schedule()
     this.ctx.waitUntil(this.tell({ ...t, endsAt: null, left: null }, tell, fromDevice, 'off', by ? `Stopped by ${by.name}` : 'Stopped'))
     return { ok: true }
+  }
+
+  private offer(id: string, by: User, people: string[]) {
+    this.ctx.waitUntil(this.tell(this.timer(id)!, people, null, 'offer', `${by.name} would like to share this timer with you`))
   }
 
   /** `loud` people are being handed the timer. `only` limits who is told; otherwise everyone it rings for. */
@@ -256,7 +311,7 @@ export class TimerBox extends DurableObject<Env> {
    * Pushes a timer's state to people's phones. Always a visible push, because that is what runs our extension when the
    * app is closed; the quiet ones make no sound and don't light the screen.
    */
-  private async tell(t: Row, people: string[], except: string | null, kind: 'on' | 'handed' | 'off' | 'ring', body: string) {
+  private async tell(t: Row, people: string[], except: string | null, kind: 'on' | 'handed' | 'off' | 'ring' | 'offer', body: string) {
     if (!people.length) return
     // Taken before any waiting, so a slow push still carries the number of the change it is about.
     const seq = this.seq()
@@ -273,17 +328,21 @@ export class TimerBox extends DurableObject<Env> {
         this.sql.exec('INSERT INTO receipts (code, timerId, deviceId, userId, name, seq) VALUES (?,?,?,?,?,?)',
           receipt, t.id, d.id, d.userId, d.name, seq)
       }
-      const loud = kind === 'handed' || kind === 'ring'
+      const loud = kind === 'handed' || kind === 'ring' || kind === 'offer'
       const result = await push(this.env, d.token, {
         aps: {
-          alert: { title: t.label || 'Timer', body },
+          alert: { title: t.label || (kind === 'offer' ? `${span(t.total)} timer` : 'Timer'), body },
+          ...(kind === 'offer' ? { category: 'offer' } : {}),
           'mutable-content': 1,
           'content-available': 1,
           'thread-id': 'timers',
           ...(loud ? { sound: 'default', 'interruption-level': 'time-sensitive' } : { 'interruption-level': 'passive' }),
         },
-        timer: { id: t.id, label: t.label, kind, endsAt: t.endsAt, left: t.left, total: t.total, seq, receipt, user: d.userId,
-          others: ringing.some((e) => e.userId !== d.userId) },
+        // Not a `timer`, which an app from before offers would set an alarm for.
+        ...(kind === 'offer' ? { offer: { id: t.id, user: d.userId } } : {
+          timer: { id: t.id, label: t.label, kind, endsAt: t.endsAt, left: t.left, total: t.total, seq, receipt, user: d.userId,
+            others: ringing.some((e) => e.userId !== d.userId) },
+        }),
       }, {
         collapse: t.id,
         // A late "set" is no use after the ring; a late "stop" still is, for as long as something could be ringing.

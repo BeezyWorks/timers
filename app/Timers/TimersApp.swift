@@ -37,7 +37,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
   func application(
     _ app: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
-    UNUserNotificationCenter.current().delegate = self
+    let center = UNUserNotificationCenter.current()
+    center.delegate = self
+    center.setNotificationCategories([
+      .init(
+        identifier: PushedOffer.category,
+        actions: [
+          .init(identifier: PushedOffer.accept, title: "Accept"), .init(identifier: PushedOffer.decline, title: "No thanks"),
+        ], intentIdentifiers: [])
+    ])
     app.registerForRemoteNotifications()
     WatchLink.shared.begin()
     return true
@@ -59,11 +67,29 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
   }
 
-  /// With the app open the timer is already on screen, so only being handed one is worth a banner.
+  /// With the app open the timer is already on screen, so only being handed or offered one is worth a banner.
   nonisolated func userNotificationCenter(
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
-    done(PushedTimer(notification.request.content.userInfo)?.kind == "handed" ? [.banner, .sound] : [])
+    let info = notification.request.content.userInfo
+    // One with no push behind it is this app saying an answer didn't work.
+    let mine = info.isEmpty
+    done(mine || PushedOffer(info) != nil || PushedTimer(info)?.kind == "handed" ? [.banner, .sound] : [])
+  }
+
+  /// Accept and No thanks, on an offer. Tapping the notification itself opens the app, which asks again.
+  nonisolated func userNotificationCenter(
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void
+  ) {
+    let action = response.actionIdentifier
+    guard let offer = PushedOffer(response.notification.request.content.userInfo), offer.isForMe,
+      [PushedOffer.accept, PushedOffer.decline].contains(action)
+    else { return done() }
+    nonisolated(unsafe) let done = done
+    Task { @MainActor in
+      await TimerStore.shared.answerFromNotification(offer.id, action == PushedOffer.accept)
+      done()
+    }
   }
 }
