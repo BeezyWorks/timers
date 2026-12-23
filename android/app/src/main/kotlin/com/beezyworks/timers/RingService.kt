@@ -19,6 +19,7 @@ class RingService : Service() {
   private val ringer by lazy { Ringer(this) }
   private var following: Job? = null
   private var last = 0
+  private var first: String? = null
   private var more = emptySet<String>()
 
   override fun onBind(intent: Intent?): IBinder? = null
@@ -37,14 +38,15 @@ class RingService : Service() {
   }
 
   private fun show(list: List<Entry>) {
-    val first = list.firstOrNull()
+    val next = list.firstOrNull()
     // Even with nothing left to ring, Android insists on seeing a notification once it has started this.
-    ServiceCompat.startForeground(this, Notes.RING_ID, first?.let { Notes.ringing(it) } ?: Notes.placeholder(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+    ServiceCompat.startForeground(this, Notes.RING_ID, next?.let { Notes.ringing(it, again = it.wish.id != first) } ?: Notes.placeholder(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
     val rest = list.drop(1)
     for (id in more - rest.map { it.wish.id }.toSet()) Notes.clearMoreRinging(id)
     rest.forEach(Notes::moreRinging)
     more = rest.map { it.wish.id }.toSet()
-    if (first == null) {
+    first = next?.wish?.id
+    if (next == null) {
       ringer.stop()
       ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     }

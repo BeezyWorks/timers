@@ -123,6 +123,8 @@ object AlarmBook {
     if (shows) {
       if (again || was?.state != entry.state || was.wish != entry.wish) Notes.running(entry)
     } else if (was?.state == State.COUNTING || was?.state == State.PAUSED) Notes.clearRunning(entry.wish.id)
+    // "From Dina" is old news once it rings or is over.
+    if (!shows && was != null && was.state != entry.state) Notes.clearPeople(entry.wish.id)
   }
 
   /** As an alarm clock's alarm, which comes on time even when the phone has been asleep for hours. */

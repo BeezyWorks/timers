@@ -23,6 +23,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.wear.ongoing.OngoingActivity
+import androidx.wear.ongoing.Status
 import com.beezyworks.timers.shared.Alarms
 import com.beezyworks.timers.shared.Ringer
 import com.beezyworks.timers.shared.WatchAsk
@@ -193,28 +195,43 @@ class RingService : Service() {
     }
     work = null
     ringer.stop()
+    show(emptyList())
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     stopSelf(last)
   }
 
-  private fun show(ringing: List<WatchBoard.Item>) =
-    ServiceCompat.startForeground(this, 1, ringing.firstOrNull()?.let(::note) ?: soon(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+  private fun show(ringing: List<WatchBoard.Item>) {
+    ServiceCompat.startForeground(this, 1, quiet(ringing.firstOrNull()), ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+    // Wear OS shows a notification over the watch face, with its buttons, but never a service's own one. So there are two.
+    val notes = NotificationManagerCompat.from(this)
+    val item = ringing.firstOrNull() ?: return notes.cancel(2)
+    try { notes.notify(2, loud(item)) } catch (e: SecurityException) { Log.w("Timers", "notifications are off", e) }
+  }
 
-  private fun note(item: WatchBoard.Item): Notification {
-    val full = PendingIntent.getActivity(this, 1, Intent(this, RingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+  private val full get() = PendingIntent.getActivity(this, 1, Intent(this, RingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+
+  private fun loud(item: WatchBoard.Item): Notification {
     val stop = PendingIntent.getBroadcast(this, 0, Intent(this, StopReceiver::class.java).setAction(item.id), PendingIntent.FLAG_IMMUTABLE)
-    return NotificationCompat.Builder(this, WatchApp.RINGING).setSmallIcon(R.drawable.ic_mark).setContentTitle(item.title).setContentText("Time’s up")
-      .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX).setOngoing(true).setLocalOnly(true)
+    return NotificationCompat.Builder(this, WatchApp.RINGING).setSmallIcon(R.drawable.ic_mark).setColor(0xFFFF9F0A.toInt()).setContentTitle(item.title).setContentText("Time’s up")
+      .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX).setLocalOnly(true)
+      // Some watches open the whole ring screen for this.
       .setContentIntent(full).setFullScreenIntent(full, true).setDeleteIntent(stop)
       .addAction(R.drawable.ic_stop, if (item.others.isEmpty()) "Stop" else "Stop mine", stop).build()
   }
-  private fun soon() = NotificationCompat.Builder(this, WatchApp.SOON).setSmallIcon(R.drawable.ic_mark)
-    .setContentTitle(WristAlarm.soon().firstOrNull()?.title ?: "Timers").setContentText("About to ring").setLocalOnly(true).setSilent(true).build()
+
+  /** Keeps the service going and, while it rings, puts a way to the ring screen on the watch face. */
+  private fun quiet(ringing: WatchBoard.Item?): Notification {
+    val note = NotificationCompat.Builder(this, WatchApp.SOON).setSmallIcon(R.drawable.ic_mark).setContentTitle((ringing ?: WristAlarm.soon().firstOrNull())?.title ?: "Timers")
+      .setContentText(if (ringing == null) "About to ring" else "Time’s up").setContentIntent(full).setOngoing(true).setLocalOnly(true).setSilent(true)
+    if (ringing != null) OngoingActivity.Builder(this, 1, note).setStaticIcon(R.drawable.ic_mark).setTouchIntent(full).setStatus(Status.Builder().addTemplate("Time’s up").build()).build().apply(this)
+    return note.build()
+  }
 
   override fun onDestroy() {
     work?.cancel()
     work = null
     ringer.stop()
+    NotificationManagerCompat.from(this).cancel(2)
   }
 
   companion object {

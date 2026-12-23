@@ -48,6 +48,7 @@ dependencies {
   implementation(libs.wear.foundation)
   implementation(libs.wear.navigation)
   implementation(libs.wear.complications)
+  implementation(libs.wear.ongoing)
   implementation(libs.activity)
   implementation(libs.lifecycle)
   implementation(libs.splash)

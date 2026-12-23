@@ -107,14 +107,16 @@ fun Home(go: (String) -> Unit) = BoxWithConstraints {
     ) { inside ->
       var pulling by remember { mutableStateOf(false) }
       val scope = rememberCoroutineScope()
-      Row(Modifier.padding(inside)) {
+      // Lists run on under Android's own bar, unless the strip is there.
+      val under = if (strip) 0.dp else inside.calculateBottomPadding()
+      Row(Modifier.padding(top = inside.calculateTopPadding(), bottom = inside.calculateBottomPadding() - under)) {
         if (hasRail) {
           StartPad(Modifier.width(320.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp)) { go("presets") }
           VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
         }
         PullToRefreshBox(pulling, { pulling = true; scope.launch { store.refresh(); pulling = false } }, Modifier.fillMaxSize()) {
-          if (roomy) Board(ringing, running, hasRail, selected, toggle) { go("presets") }
-          else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          if (roomy) Board(ringing, running, hasRail, selected, under, toggle) { go("presets") }
+          else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 96.dp + under), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(ringing, { it.id }) { RingingCard(it, Modifier.animateItem()) { toggle(it) } }
             items(store.offers, { it.id }) { OfferCard(it, Modifier.animateItem()) }
             item("notices") { Notices() }
@@ -135,14 +137,14 @@ fun Home(go: (String) -> Unit) = BoxWithConstraints {
 
 /** The tablet's timers: rings big enough to read across a kitchen, with the starts always beside them. */
 @Composable
-private fun Board(ringing: List<HouseTimer>, running: List<HouseTimer>, hasRail: Boolean, selected: String?, open: (HouseTimer) -> Unit, edit: () -> Unit) = BoxWithConstraints {
+private fun Board(ringing: List<HouseTimer>, running: List<HouseTimer>, hasRail: Boolean, selected: String?, under: Dp, open: (HouseTimer) -> Unit, edit: () -> Unit) = BoxWithConstraints {
   val store = TimerStore
   val room = maxWidth - 56.dp
   // A few timers get big rings. More make them smaller, but never too small to read from the stove.
   fun columns(count: Int, least: Dp) = minOf(count, maxOf(1, ((room + 24.dp) / (least + 24.dp)).toInt()))
   val cards = columns(ringing.size + store.offers.size, 320.dp).coerceAtLeast(1)
   val rings = columns(running.size, 230.dp).coerceAtLeast(1)
-  LazyVerticalGrid(GridCells.Fixed(cards * rings), Modifier.fillMaxSize(), contentPadding = PaddingValues(28.dp, 12.dp, 28.dp, 96.dp),
+  LazyVerticalGrid(GridCells.Fixed(cards * rings), Modifier.fillMaxSize(), contentPadding = PaddingValues(28.dp, 12.dp, 28.dp, 96.dp + under),
     horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
     val whole: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
     item("notices", whole) { Notices() }

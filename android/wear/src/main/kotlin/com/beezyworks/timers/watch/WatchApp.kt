@@ -22,14 +22,14 @@ class WatchApp : Application() {
     prefs = createDeviceProtectedStorageContext().getSharedPreferences("timers", MODE_PRIVATE)
     if (BuildConfig.DEBUG) prefs.getString("server", null)?.let { Net.timers = it }
     getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
-      // The service buzzes and rings by itself.
-      NotificationChannel(RINGING, "Ringing timers", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null); enableVibration(false); setBypassDnd(true) },
+      // The service rings and goes on buzzing by itself, but Wear OS shows a notification over the watch face only if it buzzes too.
+      NotificationChannel(RINGING, "Ringing timers", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null); enableVibration(true); vibrationPattern = longArrayOf(0, 300); setBypassDnd(true) },
       NotificationChannel(SOON, "About to ring", NotificationManager.IMPORTANCE_LOW)))
     WristAlarm.arrange()
   }
 
   companion object {
-    const val RINGING = "ringing"
+    const val RINGING = "ring"
     const val SOON = "soon"
   }
 }
