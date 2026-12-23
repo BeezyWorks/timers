@@ -39,7 +39,7 @@ struct HouseholdView: View {
       .confirmationDialog("Delete your account?", isPresented: $confirmDelete, titleVisibility: .visible) {
         Button("Delete account", role: .destructive) { run { try await account.delete() } }
       } message: {
-        Text("This deletes your Baderech account, for every Baderech app, and everything Sync Timers keeps about you. Timers you started end for everyone else. It can’t be undone.")
+        Text("This deletes your Baderech account, for every Baderech app, and everything All the Timers keeps about you. Timers you started end for everyone else. It can’t be undone.")
       }
       // Waits for the sign-in, which is on this same screen.
       .sheet(item: Binding { account.me == nil ? nil : account.invite } set: { account.invite = $0 }) { JoinView(code: $0).tint(.ember) }
@@ -56,7 +56,7 @@ struct HouseholdView: View {
         }
       }
       if let invite {
-        ShareLink(item: invite.url, message: Text("Join my household in Timers. This link works once, for a week.")) {
+        ShareLink(item: invite.url, message: Text("Join my household in All the Timers. This link works once, for a week.")) {
           Label("Send the invite", systemImage: "square.and.arrow.up")
         }
         LabeledContent("Or read out this code") { Text(invite.code).monospaced().textSelection(.enabled) }

@@ -1,4 +1,4 @@
-# Timers
+# All the Timers
 
 Shared, named timers for one household. They ring as real alarms on iPhone and iPad, through silent and Focus.
 
@@ -99,7 +99,7 @@ push set the alarm in about a second, and another stopped it while it rang.
 ## Other apps
 
 One server, on Cloudflare; no self-hosting for now. Tavshil creates, changes and cancels timers as the signed-in
-person; each is a normal timer they can push or share. When both apps are on a phone, only Timers rings.
+person; each is a normal timer they can push or share. When both apps are on a phone, only All the Timers rings.
 
 Tavshil's Worker calls `TavshilTimers` (`server/src/tavshil.ts`) over a service binding, which nothing else can reach.
 It sees only timers made in Tavshil, and only for people with this app on a phone. Its binding names that class, so

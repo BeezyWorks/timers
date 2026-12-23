@@ -17,7 +17,7 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
     }
     Task { [self] in
       do { try await push.act() } catch {
-        content?.body += ". This phone couldn’t set the alarm. Open Timers to allow alarms."
+        content?.body += ". This phone couldn’t set the alarm. Open All the Timers to allow alarms."
         content?.interruptionLevel = .active
       }
       if push.kind == "ring", AlarmBook.isRinging(push.wish.id) || AlarmBook.watchRings(push.wish.id) {

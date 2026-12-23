@@ -193,7 +193,7 @@ async function join(code) {
 }
 
 const deleteAccount = () => ask('Delete your account?',
-  'This deletes your Baderech account, for every Baderech app, and everything Sync Timers keeps about you. Timers you started end for everyone. It can’t be undone.', [
+  'This deletes your Baderech account, for every Baderech app, and everything All the Timers keeps about you. Timers you started end for everyone. It can’t be undone.', [
     ['Delete account', () => attempt(async () => {
       await api.deleteAccount()
       failed({ status: 401 })
@@ -328,13 +328,13 @@ function page() {
   const offers = all.filter((t) => t.offeredBy && !isOver(t, now()))
   const silent = all.filter((t) => !t.rings && !t.offeredBy && !isOver(t, now()))
   const next = running.find((t) => !isPaused(t))
-  document.title = over.length ? `Time’s up: ${title(over[0])}` : next ? `${clock(next)} ${title(next)}` : 'Timers'
+  document.title = over.length ? `Time’s up: ${title(over[0])}` : next ? `${clock(next)} ${title(next)}` : 'All the Timers'
   return [
     h('header', null, h('h1', null, 'Timers'), offline && h('span', { class: 'dim' }, 'Offline. Changes will be sent later.'),
       round('Household and settings', 'people', () => open({ kind: 'household' })),
       round('New timer', 'plus', () => open({ kind: 'new', label: '', total: 5 * MINUTE, people: [], shared: settings.sharedByDefault, keep: false }), 'solid')),
     h('main', null,
-      !me.devices.length && h('p', { class: 'notice' }, 'This page never makes a sound. Sign in to Timers on an iPhone or iPad and your timers will ring there.'),
+      !me.devices.length && h('p', { class: 'notice' }, 'This page never makes a sound. Sign in to All the Timers on an iPhone or iPad and your timers will ring there.'),
       over.map(ringingCard),
       offers.map(offerCard),
       running.length > 0 && h('div', { class: `timers of-${Math.min(running.length, 3)}` }, running.map(timerCard)),
@@ -346,7 +346,7 @@ function page() {
 
 const legal = () => [h('a', { href: '/about' }, 'About and help'), h('a', { href: '/privacy' }, 'Privacy policy')]
 
-const door = () => h('div', { class: 'door' }, h('img', { src: '/icon.png', alt: '', width: 96, height: 96 }), h('h1', null, 'Timers'),
+const door = () => h('div', { class: 'door' }, h('img', { src: '/icon.png', alt: '', width: 96, height: 96 }), h('h1', null, 'All the Timers'),
   h('p', null, 'See and change your timers here. They ring on your iPhone and iPad.'),
   button('Continue with Apple', () => api.signIn('apple'), { class: 'wide second' }),
   button('Continue with Google', () => api.signIn('google'), { class: 'wide soft' }),
@@ -464,8 +464,8 @@ function show(dialog, content) {
 }
 
 function render() {
-  draw($('app'), signedOut ? door() : me ? page() : offline ? h('div', { class: 'door' }, h('p', null, 'Can’t reach Timers. Trying again.')) : null)
-  if (signedOut) document.title = 'Timers'
+  draw($('app'), signedOut ? door() : me ? page() : offline ? h('div', { class: 'door' }, h('p', null, 'Can’t reach All the Timers. Trying again.')) : null)
+  if (signedOut) document.title = 'All the Timers'
   const content = me && sheet && SHEETS[sheet.kind](sheet)
   if (sheet && !content) sheet = null
   show($('sheet'), content && h('div', { class: 'sheet', key: sheet.kind + (sheet.id ?? '') },

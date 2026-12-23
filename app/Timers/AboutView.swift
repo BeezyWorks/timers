@@ -9,7 +9,7 @@ struct AboutView: View {
       Section {
         VStack(spacing: 10) {
           Mark(size: 72)
-          Text("Sync Timers").font(.title2.bold())
+          Text("All the Timers").font(.title2.bold())
           Text("Version \(version)").foregroundStyle(.secondary)
           Text("Named timers for a whole household. They ring as real alarms, even on silent.").multilineTextAlignment(.center)
         }

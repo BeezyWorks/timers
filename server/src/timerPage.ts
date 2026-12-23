@@ -17,17 +17,17 @@ export async function timerPage(env: Env, code: string): Promise<Response> {
   const store = env.APP_STORE_ID
   const banner = store
     ? `<meta name="apple-itunes-app" content="app-id=${store}, app-clip-bundle-id=${env.APNS_TOPIC}.Clip, app-clip-display=card">` : ''
-  const get = store ? `<a id="store" class="quiet" href="https://apps.apple.com/app/id${store}">Get Sync Timers</a>` : ''
+  const get = store ? `<a id="store" class="quiet" href="https://apps.apple.com/app/id${store}">Get All the Timers</a>` : ''
   // The Play Store hands the referrer to the app when it first runs, so the timer is already there.
   const play = env.PLAY_STORE
-    ? `<a id="play" class="quiet" hidden href="https://play.google.com/store/apps/details?id=${env.ANDROID_PACKAGE}&amp;referrer=${encodeURIComponent(`t=${code}`)}">Get Sync Timers</a>` : ''
+    ? `<a id="play" class="quiet" hidden href="https://play.google.com/store/apps/details?id=${env.ANDROID_PACKAGE}&amp;referrer=${encodeURIComponent(`t=${code}`)}">Get All the Timers</a>` : ''
   // In a script, "<" could end it early.
   const data = found && JSON.stringify({ code, now: found.now, ...found.timer }).replace(/</g, '\\u003c')
   const body = found
     ? `<p class="from">${escape(found.from)} shared a timer</p><h1>${escape(found.timer.label || 'Timer')}</h1>
 <p id="left" role="timer">&nbsp;</p><p id="note">&nbsp;</p>
 <p id="other" class="from" hidden>To have it ring, open this link on a phone or tablet.</p>
-<div id="app" hidden><a href="baderechtimers://t/${code}">Open in Sync Timers</a>${get}${play}<p class="from">This page doesn’t ring. The app does.</p></div>
+<div id="app" hidden><a href="baderechtimers://t/${code}">Open in All the Timers</a>${get}${play}<p class="from">This page doesn’t ring. The app does.</p></div>
 <script nonce="${nonce}">
 let t = ${data}, skew = t.now - Date.now(), over = false
 const $ = (id) => document.getElementById(id)
@@ -61,7 +61,7 @@ draw(); setInterval(draw, 250); setInterval(ask, 10000); document.addEventListen
   return new Response(
     `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <meta name="robots" content="noindex"><title>${escape(title)}</title>${banner}
-<meta property="og:title" content="${escape(title)}"><meta property="og:site_name" content="Sync Timers">
+<meta property="og:title" content="${escape(title)}"><meta property="og:site_name" content="All the Timers">
 <meta property="og:image" content="${env.PUBLIC_URL}/icon.png">
 <style>:root{color-scheme:light dark}body{font:17px/1.5 system-ui;max-width:26rem;margin:14vh auto;padding:0 1.5rem;text-align:center}
 h1{margin:.2rem 0;overflow-wrap:anywhere}p{margin:.4rem 0}.from{opacity:.65}
