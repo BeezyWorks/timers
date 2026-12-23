@@ -156,6 +156,7 @@ final class WatchModel: NSObject {
           item("Dough", 90, 62, paused: true),
         ].sorted { ($0.end ?? .distantFuture) < ($1.end ?? .distantFuture) },
         presets: [("Rice", 18), ("Cookies", 12), ("Steak", 8)].map { .init(id: $0.0, title: $0.0, seconds: $0.1 * 60) })
+      if ProcessInfo.processInfo.arguments.contains("-idle") { board.items = [] }
       WatchBoard.saved = board
       WidgetCenter.shared.reloadAllTimelines()
     }

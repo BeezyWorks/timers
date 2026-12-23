@@ -1,47 +1,64 @@
 import SwiftUI
 
 struct NewTimer: View {
-  @Environment(WatchModel.self) private var model
   @Environment(\.dismiss) private var dismiss
+  var body: some View { NavigationStack { StartPad { dismiss() } } }
+}
+
+/// One-tap starts, like the phone's pad but fewer times, so the presets show too. The main screen when nothing is running.
+struct StartPad: View {
+  @Environment(WatchModel.self) private var model
   @State private var dial = TimerList.shows("-dial")
+  var started: () -> Void = {}
+
+  private static let minutes = [1, 5, 10, 15, 20, 30]
 
   var body: some View {
-    NavigationStack {
-      List {
-        HStack(spacing: 6) {
-          ForEach([1, 5, 10], id: \.self) { minutes in
-            Button { start("", Double(minutes) * 60) } label: {
-              VStack(spacing: -2) {
-                Text("\(minutes)").font(.system(size: 26, weight: .light))
-                Text("min").font(.caption2)
-              }
-              .foregroundStyle(.alarm).frame(maxWidth: .infinity, minHeight: 62)
-              .background(.alarm.opacity(0.2), in: .circle)
-            }
-            .accessibilityLabel("Start \(minutes) minutes")
-          }
+    List {
+      Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+        ForEach(0..<2) { row in
+          GridRow { ForEach(Self.minutes[row * 3..<row * 3 + 3], id: \.self) { time($0) } }
         }
-        .buttonStyle(.plain).listRowBackground(Color.clear).listRowInsets(.init())
-        ForEach(model.board.presets) { preset in
-          Button { start(preset.title, preset.seconds) } label: {
-            HStack {
-              Text(preset.title).lineLimit(1)
-              Spacer()
-              Text(WatchTime.short(preset.seconds)).foregroundStyle(.alarm)
-            }
-          }
-        }
-        Button("Other…") { dial = true }
       }
-      .disabled(model.busy)
-      .navigationDestination(isPresented: $dial) { Dial(start: { start("", $0) }) }
+      .buttonStyle(.plain).listRowBackground(Color.clear).listRowInsets(.init())
+      ForEach(model.board.presets) { preset in
+        Button { start(preset.title, preset.seconds) } label: {
+          HStack {
+            Text(preset.title).lineLimit(1)
+            Spacer()
+            Text(WatchTime.short(preset.seconds)).foregroundStyle(.alarm)
+          }
+        }
+        .accessibilityHint("Starts it")
+      }
+      Button("Other…") { dial = true }
     }
+    .disabled(model.busy)
+    .navigationDestination(isPresented: $dial) { Dial(start: { start("", $0) }) }
+  }
+
+  private func time(_ minutes: Int) -> some View {
+    Button { start("", Double(minutes) * 60) } label: {
+      Color.clear.aspectRatio(1, contentMode: .fit)
+        .overlay {
+          VStack(spacing: -3) {
+            Text("\(minutes)").font(.system(size: 25)).monospacedDigit()
+            Text("min").font(.system(size: 12, weight: .medium))
+          }
+          .foregroundStyle(.alarm)
+        }
+        .background(.alarm.opacity(0.2), in: .circle).contentShape(.circle)
+    }
+    .accessibilityLabel("Start \(minutes) \(minutes == 1 ? "minute" : "minutes")")
   }
 
   private func start(_ title: String, _ seconds: TimeInterval) {
     let id = UUID().uuidString
     WristAlarm.shared.own(id)
-    model.ask(.start(title: title, seconds: seconds, id: id)) { dismiss() }
+    model.ask(.start(title: title, seconds: seconds, id: id)) {
+      dial = false
+      started()
+    }
   }
 }
 

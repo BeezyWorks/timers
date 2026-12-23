@@ -11,13 +11,14 @@ struct TimerList: View {
     @Bindable var model = model
     TimelineView(.periodic(from: .now, by: 1)) { time in
       let ringing = model.board.items.first { $0.isOver(at: time.date) && $0.end! > time.date.addingTimeInterval(-3600) }
+      let idle = model.board.items.allSatisfy { $0.isOver(at: time.date) }
       NavigationStack {
         Group {
-          if let ringing { Ringing(item: ringing) } else { list(time.date) }
+          if let ringing { Ringing(item: ringing) } else if idle { StartPad() } else { list(time.date) }
         }
         .navigationDestination(item: $open) { id in Manage(id: id) }
         .toolbar {
-          if ringing == nil {
+          if ringing == nil, !idle {
             ToolbarItem(placement: .topBarLeading) {
               Button("New timer", systemImage: "plus") { adding = true }
                 .labelStyle(.iconOnly).buttonStyle(.borderedProminent).buttonBorderShape(.circle).tint(.alarm).foregroundStyle(.black)
@@ -56,11 +57,6 @@ struct TimerList: View {
           .accessibilityLabel(item.end == nil ? "Resume \(item.title)" : "Pause \(item.title)")
         }
         .buttonStyle(.plain)
-      }
-    }
-    .overlay {
-      if model.board.items.allSatisfy({ $0.isOver(at: now) }) {
-        ContentUnavailableView("No timers", systemImage: "timer", description: Text("Tap plus to start one."))
       }
     }
   }

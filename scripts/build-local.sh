@@ -138,10 +138,13 @@ build() {
   xcodebuild -quiet -project "$WORKTREE/app/Timers.xcodeproj" -scheme Timers -configuration Release \
     -destination "generic/platform=iOS" -derivedDataPath "$WORKTREE/build" -archivePath "$WORKTREE/Timers.xcarchive" \
     CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="${REF#v}" CURRENT_PROJECT_VERSION="$BUILD" archive || return 1
-  local app="$WORKTREE/Timers.xcarchive/Products/Applications/Timers.app" config="$WORKTREE/app/Config" part
+  local app="$WORKTREE/Timers.xcarchive/Products/Applications/Timers.app" config="$WORKTREE/app/Config" part rights
   # Inside out: signing a bundle seals what is in it.
   for part in "$app"/Watch/Watch.app/PlugIns/*.appex "$app/Watch/Watch.app" "$app"/PlugIns/*.appex; do
-    codesign -f -s - --entitlements "$config/Extension.entitlements" "$part" || return 1
+    # Only the complication gets pushes of its own.
+    rights=Extension
+    [[ "$part" == */WatchWidget.appex ]] && rights=WatchWidget
+    codesign -f -s - --entitlements "$config/$rights.entitlements" "$part" || return 1
   done
   codesign -f -s - --entitlements "$config/Timers.entitlements" "$app" || return 1
   echo "[PREPARE_ARTIFACTS] signing for the App Store"
