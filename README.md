@@ -1,10 +1,12 @@
 # All the Timers
 
-Shared, named timers for one household. They ring as real alarms on iPhone and iPad, through silent and Focus.
+Shared, named timers for one household. They ring as real alarms on iPhone, iPad and
+Android, through silent and Focus.
 
 - `server/`: the Worker at `timers.baderech.app`. People, households and devices are in D1; each household's timers are
   in one Durable Object, which also sends the pushes. `pnpm test`, then `pnpm deploy:prod`.
 - `app/`: the native SwiftUI app. `gen.py` writes the Xcode project. Launch with `-demo` for made-up timers.
+- `android/`: the native Android and Wear OS apps, in Kotlin and Compose. See [Android](#android).
 - `web/`: the portal. A browser is never a device, so nothing rings there.
 
 How a timer stays right everywhere: a phone sets its own alarm first and tells the server after, so it works with no
@@ -29,6 +31,36 @@ A timer started on the watch rings on the watch (`WristAlarm.swift`), and on the
   the phone rings the others on time, until the watch app is opened again.
 
 The server pushes to the complication too (WidgetKit push), which then fetches the timers itself.
+
+## Android
+
+`android/app` is the phone and tablet app, `android/wear` the watch app and complication, and `android/shared` what both
+use: the timer rules (`Alarms.kt`, with tests), the alarm sound, and what phone and watch say to each other.
+
+    cd android && ./gradlew :shared:testDebugUnitTest :app:lintDebug :wear:lintDebug :app:assembleDebug :wear:assembleDebug
+
+It works as the iOS app does, with these differences:
+
+- `AlarmBook.kt` sets alarm-clock alarms, and `RingService` rings. Android forgets alarms when a phone restarts, so they are
+  set again before the first unlock. That is why the alarms are kept in device-protected storage and the sign-in is not.
+- Pushes are data only (`server/src/fcm.ts`), and the app sets the alarm itself (`Push.kt`).
+- Each timer started on the watch has its own alarm there. The watch also buzzes along with whatever the phone is ringing.
+  Wear OS has no full-screen alarms for apps, so a ring is a notification with Stop, shown over the watch face.
+- Voice timers come through Android's `SET_TIMER`, if the person picks this app for timers.
+- In place of the App Clip, the link's page opens Google Play, which hands the link to the app at its first launch.
+
+Debug builds show made-up timers with `adb shell am start -n com.beezyworks.timers/.MainActivity --es demo ringing` (see
+`Demo.kt`), and `DebugReceiver.kt` stands in for pushes, a watch or a phone, and can point the app at a local Worker.
+
+Not in git, and needed for a release:
+
+1. A Firebase project with an app `com.beezyworks.timers`: `google-services.json` in both `android/app` and `android/wear`.
+   Without it the apps build and ring, but get no pushes. Its service account key is the Worker secret `FCM_SERVICE_ACCOUNT`.
+2. A signing key, in `android/signing.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Phone and watch
+   need the same one. Its SHA-256 fingerprint, and Google Play's, go in `ANDROID_CERTS` so links open the app.
+3. `PLAY_STORE` set to `"1"` in `server/wrangler.jsonc` once the app is in Google Play.
+
+`./gradlew -Pversion=X.Y.Z bundleRelease` makes both bundles. The release workflow doesn't build Android yet.
 
 ## Pomodoro
 

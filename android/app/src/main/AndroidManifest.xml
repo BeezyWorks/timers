@@ -16,7 +16,7 @@
     android:label="@string/app_name"
     android:icon="@mipmap/ic_launcher"
     android:theme="@style/Theme.Timers"
-    android:allowBackup="false"
+    android:allowBackup="false" android:dataExtractionRules="@xml/no_backup"
     android:enableOnBackInvokedCallback="true"
     android:supportsRtl="true"
     tools:targetApi="37">

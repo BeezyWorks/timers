@@ -1,0 +1,5 @@
+<!-- Each phone has its own id and sign-in, and sets its own alarms. A copy on a new phone would be taken for the old one. -->
+<data-extraction-rules>
+  <cloud-backup><exclude domain="root" /><exclude domain="device_root" /></cloud-backup>
+  <device-transfer><exclude domain="root" /><exclude domain="device_root" /></device-transfer>
+</data-extraction-rules>

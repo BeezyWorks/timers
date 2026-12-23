@@ -33,6 +33,9 @@ object Notes {
   private const val MORE_RINGING_ID = 5
   private const val ORANGE = 0xFFFF9F0A.toInt()
 
+  /** A screen that shows what is ringing is open. */
+  var isShown = false
+
   private val manager get() = NotificationManagerCompat.from(app)
 
   fun makeChannels() {
@@ -103,8 +106,8 @@ object Notes {
     val full = PendingIntent.getActivity(
       app, 1, Intent(app, RingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
     val note = base(if (loud) PEOPLE else RINGING, wish.title).setContentText("Time’s up").setOngoing(true).setOnlyAlertOnce(!loud && !again)
-      // A banner would cover the buttons of the ring screen, which shows them all anyway.
-      .setSilent(RingActivity.isShown)
+      // A banner would cover the same buttons in the app.
+      .setSilent(isShown)
       .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX).setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
       .setColorized(true).setFullScreenIntent(full, true).setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
       // Swiping it away has to mean Stop, or it would ring on with no button.

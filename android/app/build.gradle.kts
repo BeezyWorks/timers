@@ -46,6 +46,8 @@ dependencies {
   implementation(libs.compose.ui)
   implementation(libs.compose.material3)
   implementation(libs.activity)
+  // Not used here. Google's libraries bring one too old to ask for permissions with.
+  implementation(libs.fragment)
   implementation(libs.lifecycle)
   implementation(libs.navigation)
   implementation(libs.browser)

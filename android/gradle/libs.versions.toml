@@ -11,6 +11,7 @@ coroutines-play = "org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0
 okhttp = "com.squareup.okhttp3:okhttp:5.5.1"
 core = "androidx.core:core-ktx:1.20.0"
 activity = "androidx.activity:activity-compose:1.13.1"
+fragment = "androidx.fragment:fragment:1.8.9"
 lifecycle = "androidx.lifecycle:lifecycle-runtime-compose:2.11.1"
 navigation = "androidx.navigation:navigation-compose:2.10.2"
 browser = "androidx.browser:browser:1.10.0"

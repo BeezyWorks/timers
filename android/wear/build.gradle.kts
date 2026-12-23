@@ -50,6 +50,8 @@ dependencies {
   implementation(libs.wear.complications)
   implementation(libs.wear.ongoing)
   implementation(libs.activity)
+  // Not used here. Google's libraries bring one too old to ask for permissions with.
+  implementation(libs.fragment)
   implementation(libs.lifecycle)
   implementation(libs.splash)
   implementation(libs.coroutines.play)

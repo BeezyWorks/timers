@@ -41,9 +41,8 @@ import com.beezyworks.timers.shared.Length
 
 /** What the phone shows when a timer ends and nobody is using it, over the lock screen. It knows only what the alarms know. */
 class RingActivity : ComponentActivity() {
-  companion object { var isShown = false; private set }
-  override fun onStart() { super.onStart(); isShown = true }
-  override fun onStop() { super.onStop(); isShown = false }
+  override fun onResume() { super.onResume(); Notes.isShown = true }
+  override fun onPause() { super.onPause(); Notes.isShown = false }
 
   override fun onCreate(state: Bundle?) {
     super.onCreate(state)

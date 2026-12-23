@@ -69,6 +69,10 @@ import kotlinx.coroutines.launch
 fun Home(go: (String) -> Unit) = BoxWithConstraints {
   val store = TimerStore
   var selected by rememberSaveable { mutableStateOf<String?>(null) }
+  LifecycleResumeEffect(Unit) {
+    Notes.isShown = true
+    onPauseOrDispose { Notes.isShown = false }
+  }
   // Goes up when a timer ends, to move it to the ringing ones.
   var ends by remember { mutableIntStateOf(0) }
   LaunchedEffect(store.timers) {
