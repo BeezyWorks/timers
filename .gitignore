@@ -8,3 +8,4 @@ xcuserdata/
 .DS_Store
 app/build/
 app/build-ui/
+.build-local/

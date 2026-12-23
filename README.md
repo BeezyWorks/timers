@@ -18,6 +18,13 @@ Sign-in uses Baderech accounts: the accounts Worker must list `baderechtimers://
 The watch app (`app/Watch`, complication in `app/WatchWidget`) asks the phone to do everything, so the phone always sets the
 alarm and iOS rings it on the watch too. It ignores requests older than ten seconds.
 
+## Releases
+
+A push to `main` with a `feat` or `fix` commit makes a release (`.github/workflows/release.yml`): the server's tests run,
+the version is tagged, and the Mac mini builds that tag and uploads it to TestFlight. Builds queue behind the other apps'
+and show up in Ship Watch and as `ship/ios` statuses on the commit. By hand, on the mini: `scripts/ship-gui.sh vX.Y.Z`.
+The Worker and the web page are not part of this; `pnpm deploy:prod` in `server/` deploys them.
+
 Still to come: Control Center, iPhone widgets, Tavshil, and the frame. Before the App Store: deleting an account
 has to reach this server too.
 

@@ -1,0 +1,114 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: server/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+
+  # feat and fix commits make a release: a tag, which is the app's version.
+  release:
+    needs: check
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Never cancelled part way: it tags and publishes.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    outputs:
+      published: ${{ steps.release.outputs.new_release_published }}
+      version: ${{ steps.release.outputs.new_release_version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Release
+        id: release
+        uses: cycjimmy/semantic-release-action@v4
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # The ship pipeline (scripts/build-local.sh) runs on the maintainer's Mac, which
+  # has Xcode and the signing key. The runner joins the tailnet as an
+  # ephemeral tag:ci node and drives the Mac over SSH. If the Mac is offline
+  # this job fails; re-run it (or `scripts/ship-gui.sh vX.Y.Z` there) once it's back.
+  #
+  # Green means the build started, not that it worked: the runner can't be
+  # relied on past about 20 minutes. The Mac posts the results afterwards as
+  # the ship/ios build and ship/ios submit commit statuses.
+  ship-mobile:
+    needs: release
+    if: needs.release.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # id-token lets the job prove its identity to Tailscale (OIDC), so there is
+    # no stored Tailscale secret.
+    permissions:
+      id-token: write
+    # Cancelling this job doesn't stop the build on the Mac; the newer run's
+    # scripts/ship-gui.sh does.
+    concurrency:
+      group: ship-mobile
+      cancel-in-progress: true
+    steps:
+      - name: Join the tailnet
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ vars.TS_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: tag:ci
+
+      - name: Trust the Mac's SSH key
+        env:
+          SHIP_SSH_KEY: ${{ secrets.SHIP_SSH_KEY }}
+          SHIP_HOST: ${{ vars.SHIP_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$SHIP_SSH_KEY" > ~/.ssh/ship
+          chmod 600 ~/.ssh/ship
+          # The tailnet is already authenticated and encrypted end to end.
+          ssh-keyscan -T 20 "$SHIP_HOST" >> ~/.ssh/known_hosts
+
+      # The build runs as a launchd job in the Mac's GUI session (an SSH session
+      # can't reach the keychain, so watchOS codesign fails with
+      # errSecInternalComponent) and logs to ~/Library/Logs; this step returns
+      # once it is under way.
+      - name: Start the build on the Mac
+        env:
+          SHIP_HOST: ${{ vars.SHIP_HOST }}
+          SHIP_USER: ${{ vars.SHIP_USER }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          ssh -i ~/.ssh/ship -o IdentitiesOnly=yes -o ServerAliveInterval=30 \
+            "$SHIP_USER@$SHIP_HOST" 'zsh -l -s' <<REMOTE
+          export SHIP_REPORT_SHA='$GITHUB_SHA'
+          cd ~/Projects/Timers
+          exec scripts/ship-gui.sh v$VERSION
+          REMOTE
