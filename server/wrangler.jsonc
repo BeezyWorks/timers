@@ -4,6 +4,8 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-08-22",
   "routes": [{ "pattern": "timers.baderech.app", "custom_domain": true }],
+  // The portal. Anything that isn't a file there goes to the Worker.
+  "assets": { "directory": "../web" },
   "observability": { "enabled": true },
   "d1_databases": [
     { "binding": "DB", "database_name": "timers", "database_id": "60691eb5-0d61-4503-b863-9f368af9d59e", "migrations_dir": "migrations" }
