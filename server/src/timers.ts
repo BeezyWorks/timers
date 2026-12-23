@@ -9,6 +9,18 @@ export async function list(env: Env, user: User) {
   return box(env, await householdOf(env, user)).snapshot(user.id)
 }
 
+/** For a screen at home with nobody signed in. Its key can only read, and only what the page draws. */
+export async function board(request: Request, env: Env) {
+  const given = request.headers.get('authorization') ?? ''
+  const hash = (s: string) => crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))
+  if (!env.BOARD_KEY || !env.BOARD_USER || !crypto.subtle.timingSafeEqual(await hash(given), await hash(`Bearer ${env.BOARD_KEY}`)))
+    throw new HttpError(401, 'signed_out', 'Please sign in.')
+  const row = await env.DB.prepare('SELECT household_id FROM members WHERE user_id = ?').bind(env.BOARD_USER).first<{ household_id: string }>()
+  if (!row) return { timers: [] }
+  const { timers } = await box(env, row.household_id).snapshot(env.BOARD_USER)
+  return { timers: timers.map(({ id, label, total, endsAt, left }) => ({ id, label, total, endsAt, left })) }
+}
+
 export async function act(env: Env, user: User, device: string | null, body: unknown) {
   const op = parseOp(body)
   const household = await householdOf(env, user)

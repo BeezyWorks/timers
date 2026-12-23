@@ -329,3 +329,13 @@ it('hands back a refusal instead of throwing', async () => {
   expect(await tavshil().act('ari', start({ endsAt: Date.now() - 1000 }))).toMatchObject({ refused: 'over' })
   expect(await tavshil().act('ari', { ...start(), id: 'x' })).toMatchObject({ refused: 'bad_request' })
 })
+
+it('lets the screen at home read one person’s timers with its key, and nothing else', async () => {
+  const mine = start(), theirs = start({ label: 'Secret' })
+  await op('ari', mine)
+  await op('dina', theirs)
+  const { status, body } = await call('board-key', 'GET', '/board')
+  expect(status).toBe(200)
+  expect(body.timers).toEqual([{ id: mine.id, label: 'Rice', total: mine.total, endsAt: mine.endsAt, left: null }])
+  expect((await call('ari', 'GET', '/board')).status).toBe(401)
+})

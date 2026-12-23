@@ -8,6 +8,9 @@ export interface Env extends ApnsEnv {
   AUTH_URL: string
   PUBLIC_URL: string
   APPLE_APP_ID: string
+  /** Lets one screen at home read one person's timers, and nothing else. Both unset: no such screen. */
+  BOARD_KEY?: string
+  BOARD_USER?: string
 }
 
 /** An error whose message is safe to show the person. `code` is for the app. */

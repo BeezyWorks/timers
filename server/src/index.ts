@@ -10,6 +10,7 @@ export { TimerBox } from './timerBox'
 async function api(request: Request, env: Env, path: string): Promise<unknown> {
   const route = `${request.method} ${path}`
   const json = async () => ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>
+  if (route === 'GET /board') return timers.board(request, env)
   const user = await requireUser(request, env)
   if (route === 'GET /timers') return timers.list(env, user)
   if (route === 'POST /timers') return timers.act(env, user, request.headers.get('x-device'), await json())

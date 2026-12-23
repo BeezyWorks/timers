@@ -34,6 +34,8 @@ export default defineConfig(async () => ({
           APNS_KEY: apnsKey,
           APNS_KEY_ID: 'KEY',
           APNS_TOPIC: 'app',
+          BOARD_KEY: 'board-key',
+          BOARD_USER: 'ari',
         },
         outboundService: outside,
         // A stand-in accounts service: "Bearer ari" is Ari.

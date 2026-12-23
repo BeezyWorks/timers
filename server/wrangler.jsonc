@@ -17,5 +17,5 @@
   "services": [{ "binding": "AUTH", "service": "beezyworks-accounts" }],
   "vars": { "AUTH_URL": "https://auth.baderech.app", "PUBLIC_URL": "https://timers.baderech.app", "APPLE_APP_ID": "AB366ZP245.com.beezyworks.timers",
     "APNS_TEAM_ID": "AB366ZP245", "APNS_TOPIC": "com.beezyworks.timers" }
-  // Secrets: APNS_KEY (the .p8 text), APNS_KEY_ID.
+  // Secrets: APNS_KEY (the .p8 text), APNS_KEY_ID. For the roburt home page: BOARD_KEY, BOARD_USER (whose timers it shows).
 }
