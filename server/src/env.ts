@@ -8,6 +8,8 @@ export interface Env extends ApnsEnv {
   AUTH_URL: string
   PUBLIC_URL: string
   APPLE_APP_ID: string
+  /** The number in the app's App Store address. Unset until the app is released: Apple needs it to offer the App Clip. */
+  APP_STORE_ID?: string
   /** Lets one screen at home read one person's timers, and nothing else. Both unset: no such screen. */
   BOARD_KEY?: string
   BOARD_USER?: string

@@ -30,6 +30,30 @@ A timer started on the watch rings on the watch (`WristAlarm.swift`), and on the
 
 The server pushes to the complication too (WidgetKit push), which then fetches the timers itself.
 
+## Sharing one timer by link
+
+`timers.baderech.app/t/CODE` gives one timer to anyone who opens it, with no account, until the timer ends. The phone
+that opens it is a guest: it rings there and follows every change, but only the household can make changes. A guest is a
+random id and a push token, kept with the timer (`guests` in `timerBox.ts`). The owner stopping their own ring leaves
+the guests' ringing.
+
+- With the app, the link opens it and asks first (`OpenedLinkView`).
+- Without it, the link opens the App Clip (`app/Clip`), which shows the countdown. A clip can't run a push extension, so
+  it couldn't move an alarm when the timer changes. The server tells it when to ring instead, as a notification.
+- Once the app is installed it finds the clip's links in the app group and has the timer going at first launch.
+- Anywhere else, the link is a web page that counts down.
+
+The App Clip opens from links only once the app is in the App Store. On release:
+
+1. In App Store Connect, fill in the default App Clip experience, and add an advanced one for `https://timers.baderech.app/t`.
+2. Set `APP_STORE_ID` in `server/wrangler.jsonc` to the app's number and deploy. That turns on the page's App Store
+   button and App Clip banner.
+
+Before that, TestFlight testers can start the clip from the TestFlight app (App Store Connect, the build's App Clip section,
+up to three links), or on a phone with Settings > Developer > Local Experiences, for `https://timers.baderech.app/t` and
+`com.beezyworks.timers.Clip`. `simctl launch` with `SIMCTL_CHILD__XCAppClipURL` set runs it in the simulator, and in debug
+builds `-server http://localhost:8787` points links at a local Worker.
+
 ## Releases
 
 A push to `main` with a `feat` or `fix` commit makes a release (`.github/workflows/release.yml`): the server's tests run,

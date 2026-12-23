@@ -50,13 +50,17 @@ final class TimerStore {
     var people: [String]?
     var person: String?
   }
-  private struct Saved: Codable { var snapshot: Snapshot; var waiting: [Op]; var settings: Settings; var settingsWaiting: Bool }
+  private struct Saved: Codable { var snapshot: Snapshot; var waiting: [Op]; var settings: Settings; var settingsWaiting: Bool; var guests: [Guest]? }
+  /// A timer that came by a link, from another household or with no account at all.
+  private struct Guest: Codable { var code: String; var shared: SharedTimer }
 
   /// Everything this person can see, soonest first, with paused ones last.
   private(set) var timers: [HouseTimer] = []
   private(set) var settings = Settings()
   /// Something went wrong that the person should know. The screen shows it and sets it back to nil.
   var problem: String?
+  /// The code of a link that was just opened. The screen asks about it and sets it back to nil.
+  var openedLink: String?
   /// Changes are waiting for a signal.
   private(set) var isOffline = false
   private(set) var alarmsAllowed = true
@@ -74,6 +78,7 @@ final class TimerStore {
   private var snapshot = Snapshot()
   private var waiting: [Op] = []
   private var settingsWaiting = false
+  private var guests: [Guest] = []
   private var sending: Task<Void, Never>?
   private var demo = false
   private var myID: String { Account.shared.me?.user.id ?? "" }
@@ -82,6 +87,7 @@ final class TimerStore {
   private init() {
     guard let data = try? Data(contentsOf: Self.file), let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return }
     (snapshot, waiting, settings, settingsWaiting) = (saved.snapshot, saved.waiting, saved.settings, saved.settingsWaiting)
+    guests = saved.guests ?? []
     rebuild()
   }
 
@@ -177,8 +183,7 @@ final class TimerStore {
     vibrateOnly = on
     AlarmBook.vibrateOnly = on
     guard isSignedIn else { return matchAlone() }
-    let (wishes, seq) = (timers.map(wish), snapshot.seq)
-    match { await AlarmBook.match(wishes, seq: seq) }
+    matchAll(seq: snapshot.seq)
   }
 
   func save(_ settings: Settings) {
@@ -203,12 +208,15 @@ final class TimerStore {
   /// While the app is on screen.
   func keepFresh() async {
     guard !demo else { return }
-    alarmsAllowed = await AlarmBook.authorize()
-    if isSignedIn {
-      pushesAllowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+    // First, so the timer is on screen before anything is asked.
+    await adoptFromClip()
+    // Beside the rest, because a question left unanswered must not keep changes from arriving.
+    Task {
+      alarmsAllowed = await AlarmBook.authorize()
+      // In case the app was closed before an alarm was set, or alarms were only allowed just now.
+      matchAll(seq: isSignedIn ? snapshot.seq : nil)
+      if isSignedIn || !guests.isEmpty { await askToNotify() }
     }
-    // In case the app was closed before an alarm was set.
-    if !isSignedIn { matchAlone() }
     if !settingsWaiting, let token = Account.shared.token {
       struct Answer: Decodable, Sendable { var settings: Settings? }
       let answer: Answer? = try? await Server.call("GET", "settings", token: token)
@@ -222,6 +230,11 @@ final class TimerStore {
 
   func refresh() async {
     guard !demo else { return }
+    await refreshMine()
+    await refreshGuests()
+  }
+
+  private func refreshMine() async {
     guard let token = Account.shared.token else { return await refreshAlone() }
     send()
     await sending?.value
@@ -270,7 +283,7 @@ final class TimerStore {
   func signedOut() {
     guard !demo else { return }
     sending?.cancel()
-    let kept = timers.filter(\.rings).map { t in
+    let kept = timers.filter { $0.rings && $0.linkFrom == nil }.map { t in
       var t = t
       (t.owner, t.shared, t.people) = ("", false, [.init(id: "", dismissed: false, phones: [])])
       return t
@@ -295,20 +308,123 @@ final class TimerStore {
     }
   }
 
-  private func matchAlone() {
-    let wishes = timers.map(wish)
-    match { await AlarmBook.match(wishes, seq: nil) }
+  private func matchAlone() { matchAll(seq: nil) }
+
+  // MARK: Links
+
+  /// A link to one of my timers, for someone outside the household.
+  func link(for id: String) async throws -> URL {
+    if demo { return URL(string: "https://timers.baderech.app/t/DEMQDEMQDEMQ")! }
+    struct Body: Encodable, Sendable { var timer: String }
+    struct Answer: Decodable, Sendable { var url: URL }
+    // It may have been started a moment ago, and the server has to know it first.
+    send()
+    await sending?.value
+    guard waiting.isEmpty else { throw GuestLink.Failure.unreachable }
+    guard let token = Account.shared.token else { throw Problem(message: "Please sign in.") }
+    let answer: Answer = try await Server.call("POST", "links", token: token, body: Body(timer: id))
+    return answer.url
+  }
+
+  /// Rings here for a timer someone sent a link to.
+  func join(_ code: String) async throws {
+    let shared = try await GuestLink.join(code, pushToken: Account.shared.pushToken, clip: false)
+    // From home after all, so it is here already or can be.
+    if timers.contains(where: { $0.id == shared.timer.id && $0.linkFrom == nil }) {
+      await GuestLink.leave(code)
+      return setRings(shared.timer.id, true)
+    }
+    guests.removeAll { $0.shared.timer.id == shared.timer.id }
+    guests.append(Guest(code: code, shared: shared))
+    guestsChanged()
+    // Not waited for: the timer is already here, whatever the answer.
+    Task { await askToNotify() }
+  }
+
+  /// This phone's push token arrived, maybe after it joined.
+  func rejoin() async {
+    guard let token = Account.shared.pushToken else { return }
+    for guest in guests { _ = try? await GuestLink.join(guest.code, pushToken: token, clip: false) }
+  }
+
+  /// The person said yes in the App Clip, so the first time the app runs its timers are simply here.
+  private func adoptFromClip() async {
+    for code in GuestLink.fromClip {
+      do { try await join(code) } catch GuestLink.Failure.unreachable { continue } catch {}
+      GuestLink.fromClip.removeAll { $0 == code }
+    }
+  }
+
+  private func refreshGuests() async {
+    for guest in guests {
+      let id = guest.shared.timer.id
+      do {
+        let fresh = try await GuestLink.refresh(guest.code)
+        // It may have been stopped here, or moved on, in the meantime.
+        guard let i = guests.firstIndex(where: { $0.code == guest.code }), fresh.seq >= guests[i].shared.seq, fresh != guests[i].shared else { continue }
+        guests[i].shared = fresh
+        guestsChanged()
+      } catch GuestLink.Failure.over { drop(id) } catch {}
+    }
+    // Rings nobody answered for an hour.
+    let old = Date.now.ms - 3_600_000
+    for guest in guests where (guest.shared.timer.endsAt ?? .infinity) < old { drop(guest.shared.timer.id) }
+  }
+
+  /// Stops it on this phone. It goes on for everyone else.
+  private func leave(_ id: String) {
+    guard let guest = guests.first(where: { $0.shared.timer.id == id }) else { return }
+    drop(id)
+    let pass = UIApplication.shared.beginBackgroundTask()
+    Task {
+      await GuestLink.leave(guest.code)
+      UIApplication.shared.endBackgroundTask(pass)
+    }
+  }
+
+  private func drop(_ id: String) {
+    guests.removeAll { $0.shared.timer.id == id }
+    guestsChanged()
+    match { _ = try? await AlarmBook.apply(.init(id: id, label: "", total: 0, endsAt: nil, on: false), seq: nil) }
+  }
+
+  private func guestsChanged() {
+    PushedTimer.guestTimers = guests.map(\.shared.timer.id)
+    rebuild()
+    keep()
+    for guest in guests {
+      let (wish, seq) = (wish(HouseTimer(guest.shared)), guest.shared.seq)
+      match { [weak self] in
+        do { _ = try await AlarmBook.apply(wish, seq: seq) } catch { await self?.alarmFailed(error) }
+      }
+    }
   }
 
   // MARK: Inside
 
+  /// Makes this phone's alarms match the timers here. `seq` is the household's; a guest's timer has its own.
+  private func matchAll(seq: Int?) {
+    let wishes = timers.filter { $0.linkFrom == nil }.map(wish)
+    let guests = guests.map { (wish(HouseTimer($0.shared)), $0.shared.seq) }
+    match { await AlarmBook.match(wishes, seq: seq, guests: guests) }
+  }
+
+  private func askToNotify() async {
+    pushesAllowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+  }
+
   private func wish(_ t: HouseTimer) -> AlarmWish {
     .init(
       id: t.id, label: t.label, total: t.total, endsAt: t.endsAt, on: t.rings,
-      others: t.people.contains { $0.id != myID && !$0.dismissed })
+      others: t.linkFrom == nil && t.people.contains { $0.id != myID && !$0.dismissed }, guest: t.linkFrom != nil)
   }
 
   private func change(_ op: Op) {
+    if timer(op.id)?.linkFrom != nil {
+      // Not mine to change. Whatever would end it only ends it here.
+      if ["dismiss", "cancel"].contains(op.op) || op.on == false { leave(op.id) }
+      return
+    }
     if isSignedIn || demo { waiting.append(op) } else { Self.apply(op, to: &snapshot.timers, me: myID) }
     rebuild()
     // This phone first: the alarm must not wait for the network.
@@ -351,8 +467,7 @@ final class TimerStore {
     snapshot = fresh
     rebuild()
     keep()
-    let (wishes, seq) = (timers.map(wish), fresh.seq)
-    match { await AlarmBook.match(wishes, seq: seq) }
+    matchAll(seq: fresh.seq)
   }
 
   private func send() {
@@ -377,8 +492,7 @@ final class TimerStore {
           problem = refusal.message
           rebuild()
           keep()
-          let (wishes, seq) = (timers.map(wish), snapshot.seq)
-          match { await AlarmBook.match(wishes, seq: seq) }
+          matchAll(seq: snapshot.seq)
         } catch {
           isOffline = true
           return
@@ -397,7 +511,7 @@ final class TimerStore {
     guard !demo else { return }
     Task { WatchLink.shared.update() }
     try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
-    let saved = Saved(snapshot: snapshot, waiting: waiting, settings: settings, settingsWaiting: settingsWaiting)
+    let saved = Saved(snapshot: snapshot, waiting: waiting, settings: settings, settingsWaiting: settingsWaiting, guests: guests)
     try? JSONEncoder().encode(saved).write(to: Self.file, options: [.atomic, .noFileProtection])
   }
 
@@ -405,6 +519,8 @@ final class TimerStore {
   private func rebuild() {
     var list = snapshot.timers
     for op in waiting { Self.apply(op, to: &list, me: myID) }
+    // If a timer is here both ways, the household's own is the one that can be changed.
+    list += guests.map { HouseTimer($0.shared) }.filter { g in !list.contains { $0.id == g.id } }
     timers = list.sorted { ($0.endsAt ?? .infinity, $0.id) < ($1.endsAt ?? .infinity, $1.id) }
     // After this change is finished, since this also runs while the store is being made.
     Task { WatchLink.shared.update() }
@@ -441,7 +557,7 @@ final class TimerStore {
     /// Made-up timers and people, no server and no alarms: launch with `-demo`.
     func loadDemo() {
       demo = true
-      waiting = []
+      (waiting, guests) = ([], [])
       func t(_ label: String, _ total: Double, left: Double, owner: String = "me", paused: Bool = false, shared: Bool = false,
         rings: Bool = true, with people: [HouseTimer.Person] = [], source: String? = nil) -> HouseTimer {
         let me: [HouseTimer.Person] = rings ? [.init(id: "me", dismissed: false, phones: [])] : []
@@ -471,4 +587,14 @@ final class TimerStore {
       rebuild()
     }
   #endif
+}
+
+extension HouseTimer {
+  /// One that came by a link, as if it were from the household.
+  init(_ shared: SharedTimer) {
+    let t = shared.timer
+    self.init(
+      id: t.id, label: t.label, owner: "link", shared: false, total: t.total, endsAt: t.endsAt, left: t.left, rings: true, people: [],
+      linkFrom: shared.from)
+  }
 }

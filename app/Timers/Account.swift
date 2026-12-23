@@ -12,7 +12,7 @@ final class Account {
   var invite: String?
 
   private let defaults = UserDefaults.standard
-  private var pushToken: String?
+  private(set) var pushToken: String?
 
   private init() {
     // The keychain outlives the app: after a reinstall, start signed out.
@@ -63,6 +63,7 @@ final class Account {
 
   func gotPushToken(_ data: Data) async {
     pushToken = data.map { String(format: "%02x", $0) }.joined()
+    await TimerStore.shared.rejoin()
     await saveDevice()
   }
 

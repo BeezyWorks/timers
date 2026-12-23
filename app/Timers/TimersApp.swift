@@ -28,7 +28,9 @@ struct TimersApp: App {
         if phase == .active { await store.keepFresh() }
       }
       .tint(.orange)
-      .onOpenURL { account.open($0) }
+      .onOpenURL { url in
+        if let code = GuestLink.code(in: url) { store.openedLink = code } else { account.open(url) }
+      }
     }
   }
 }

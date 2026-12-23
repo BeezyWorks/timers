@@ -80,7 +80,8 @@ extension WatchLink: WCSessionDelegate {
 extension TimerStore {
   var watchBoard: WatchBoard {
     .init(
-      items: mine.map { t in
+      // One that came by a link can't be changed, and the watch has only buttons that do. The phone's alarm still shows there.
+      items: mine.filter { $0.linkFrom == nil }.map { t in
         .init(
           id: t.id, title: t.title, total: t.total / 1000, end: t.endDate, left: (t.left ?? 0) / 1000,
           others: company(t).map { name($0.id) })

@@ -209,7 +209,8 @@ extension View {
 extension TimerStore {
   /// Cancels at once if it's mine alone. Returns false if the person should be asked, because it ends for others too.
   func cancelIfAlone(_ timer: HouseTimer) -> Bool {
-    guard company(timer).isEmpty, isMine(timer) else { return false }
+    guard timer.guests ?? 0 == 0 else { return false }
+    guard company(timer).isEmpty, isMine(timer) || timer.linkFrom != nil else { return false }
     cancel(timer.id)
     return true
   }
@@ -239,7 +240,9 @@ private struct ConfirmCancel: ViewModifier {
       if timer.rings, !company.isEmpty { Button("Only turn off mine") { store.setRings(timer.id, false) } }
       Button("Keep it", role: .cancel) {}
     } message: {
-      Text(company.isEmpty ? "\(store.name(timer.owner)) started it." : "It’s also set for \(store.names(company)).")
+      let guests = timer.guests ?? 0
+      let link = guests == 0 ? "" : guests == 1 ? "1 phone has it by your link." : "\(guests) phones have it by your link."
+      Text(!company.isEmpty ? "It’s also set for \(store.names(company)). \(link)" : guests > 0 ? link : "\(store.name(timer.owner)) started it.")
     }
   }
 }

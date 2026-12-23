@@ -9,6 +9,8 @@ struct TimerMeta: AlarmMetadata {
   var total: Double
   /// Seconds this phone rings after the timer ends, when the watch rings first.
   var late: Double?
+  /// Someone else's, by a link: it can only be stopped here.
+  var guest: Bool?
 }
 
 /// What this phone's alarm for one timer should be.
@@ -22,6 +24,8 @@ struct AlarmWish: Equatable, Sendable {
   var on: Bool
   /// It rings for someone else too, so the second button is Stop all.
   var others = false
+  /// It came by a link, so there is nothing to change: only Stop.
+  var guest = false
 }
 
 /// The only thing that touches AlarmKit. The app and the push extension both use it, at the same time, so every change
@@ -61,10 +65,12 @@ enum AlarmBook {
   }
 
   /// Makes this phone's alarms match everything the app knows as of server change `seq`, or for certain if nil.
-  static func match(_ wishes: [AlarmWish], seq: Int?) async {
+  /// `guests` are timers that came by a link. Each is from another household, which counts its own changes.
+  static func match(_ wishes: [AlarmWish], seq: Int?, guests: [(AlarmWish, Int)] = []) async {
     try? await locked { book in
       for wish in wishes { _ = try? await apply(wish, seq: seq, to: &book) }
-      let wanted = Set(wishes.map(\.id))
+      for (wish, seq) in guests { _ = try? await apply(wish, seq: seq, to: &book) }
+      let wanted = Set((wishes + guests.map(\.0)).map(\.id))
       for alarm in (try? AlarmManager.shared.alarms) ?? [] where !wanted.contains(alarm.id.uuidString) {
         // Unless a push has told this phone about it since.
         if let seq, let known = book[alarm.id.uuidString]?.seq, known > seq { continue }
@@ -119,6 +125,8 @@ enum AlarmBook {
       return true
     }
     guard let endsAt = wish.endsAt else {
+      // A guest can't resume it, so there is nothing to show until it runs again.
+      if wish.guest, let current { remove(current); return true }
       // Paused. If it never ran here there is nothing to pause.
       if let current, current.state == .countdown { try AlarmManager.shared.pause(id: uuid) }
       else if let current, current.state != .paused { remove(current) }
@@ -145,16 +153,17 @@ enum AlarmBook {
     let attributes = AlarmAttributes(
       presentation: AlarmPresentation(
         alert: .init(
-          title: title, secondaryButton: wish.others
+          title: title, secondaryButton: wish.guest ? nil : wish.others
             ? .init(text: "Stop all", textColor: .white, systemImageName: "stop.fill")
             : .init(text: "+1 min", textColor: .white, systemImageName: "plus"),
-          secondaryButtonBehavior: .custom),
-        countdown: .init(title: title, pauseButton: .init(text: "Pause", textColor: .orange, systemImageName: "pause.fill")),
+          secondaryButtonBehavior: wish.guest ? nil : .custom),
+        countdown: .init(title: title, pauseButton: wish.guest ? nil : .init(text: "Pause", textColor: .orange, systemImageName: "pause.fill")),
         paused: .init(title: title, resumeButton: .init(text: "Resume", textColor: .orange, systemImageName: "play.fill"))),
-      metadata: TimerMeta(label: wish.label, total: wish.total, late: late ? headStart / 1000 : nil),
+      metadata: TimerMeta(label: wish.label, total: wish.total, late: late ? headStart / 1000 : nil, guest: wish.guest),
       tintColor: .orange)
     let stop = DismissTimer(id: wish.id)
-    let second: any LiveActivityIntent = wish.others ? StopForAll(id: wish.id) : AddMinute(id: wish.id)
+    let more: any LiveActivityIntent = wish.others ? StopForAll(id: wish.id) : AddMinute(id: wish.id)
+    let second = wish.guest ? nil : more
     let sound: AlertConfiguration.AlertSound = quiet ? .named(silence) : .default
     do {
       _ = try await AlarmManager.shared.schedule(

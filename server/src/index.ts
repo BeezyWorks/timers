@@ -2,6 +2,8 @@ import { createSession, endSession, requireUser, signedInPage, startSignIn } fro
 import { HttpError, type Env } from './env'
 import * as households from './households'
 import { joinPage } from './joinPage'
+import * as links from './links'
+import { timerPage } from './timerPage'
 import * as timers from './timers'
 
 export { TavshilTimers } from './tavshil'
@@ -11,9 +13,18 @@ async function api(request: Request, env: Env, path: string): Promise<unknown> {
   const route = `${request.method} ${path}`
   const json = async () => ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>
   if (route === 'GET /board') return timers.board(request, env)
+  // Someone outside the household, with no account: the link's code is the only proof they need, and only good for that timer.
+  const shared = /^\/shared\/([A-Za-z0-9]{12})(?:\/guests\/([\w-]{36}))?$/.exec(path)
+  if (shared) {
+    const [, code, guest] = shared
+    if (request.method === 'GET') return links.look(env, code, guest)
+    if (request.method === 'PUT' && guest) return links.join(env, code, guest, await json())
+    if (request.method === 'DELETE' && guest) return links.leave(env, code, guest)
+  }
   const user = await requireUser(request, env)
   if (route === 'GET /timers') return timers.list(env, user)
   if (route === 'POST /timers') return timers.act(env, user, request.headers.get('x-device'), await json())
+  if (route === 'POST /links') return links.create(env, user, await json())
   if (route === 'GET /settings') return { settings: await timers.getSettings(env, user) }
   if (route === 'PUT /settings') return { settings: await timers.putSettings(env, user, await json()) }
   if (route === 'GET /me') return households.me(env, user)
@@ -36,8 +47,12 @@ export default {
     const { pathname } = new URL(request.url)
     if (pathname === '/health') return Response.json({ ok: true })
     if (pathname === '/.well-known/apple-app-site-association')
-      return Response.json({ applinks: { details: [{ appIDs: [env.APPLE_APP_ID], components: [{ '/': '/join/*' }] }] } })
+      return Response.json({
+        applinks: { details: [{ appIDs: [env.APPLE_APP_ID], components: [{ '/': '/join/*' }, { '/': '/t/*' }] }] },
+        appclips: { apps: [`${env.APPLE_APP_ID}.Clip`] },
+      })
     if (request.method === 'GET' && /^\/join\/[A-Z0-9]{12}$/.test(pathname)) return joinPage(pathname.slice(6))
+    if (request.method === 'GET' && /^\/t\/[A-Z0-9]{12}$/.test(pathname)) return timerPage(env, pathname.slice(3))
     // A phone's extension has no sign-in, only the code it was pushed.
     const receipt = /^\/v1\/receipts\/([0-9a-f]{64}\.[0-9a-f-]{36})$/.exec(pathname)
     if (receipt && request.method === 'POST') {

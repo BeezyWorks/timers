@@ -140,10 +140,11 @@ build() {
     CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="${REF#v}" CURRENT_PROJECT_VERSION="$BUILD" archive || return 1
   local app="$WORKTREE/Timers.xcarchive/Products/Applications/Timers.app" config="$WORKTREE/app/Config" part rights
   # Inside out: signing a bundle seals what is in it.
-  for part in "$app"/Watch/Watch.app/PlugIns/*.appex "$app/Watch/Watch.app" "$app"/PlugIns/*.appex; do
+  for part in "$app"/Watch/Watch.app/PlugIns/*.appex "$app/Watch/Watch.app" "$app"/PlugIns/*.appex "$app"/AppClips/*.app; do
     # Only the complication gets pushes of its own.
     rights=Extension
     [[ "$part" == */WatchWidget.appex ]] && rights=WatchWidget
+    [[ "$part" == */AppClips/* ]] && rights=Clip
     codesign -f -s - --entitlements "$config/$rights.entitlements" "$part" || return 1
   done
   codesign -f -s - --entitlements "$config/Timers.entitlements" "$app" || return 1

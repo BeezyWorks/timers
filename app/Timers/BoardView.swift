@@ -89,13 +89,15 @@ private struct RingCard: View {
       .buttonStyle(.plain).accessibilityHint("Opens the timer").accessibilityAddTraits(isSelected ? .isSelected : [])
       .contextMenu { TimerMenu(timer: timer, open: open) { cancelling = !store.cancelIfAlone(timer) } }
       HStack(spacing: 14) {
-        CancelButton(timer: timer) { Image(systemName: "xmark") }.buttonStyle(RoundButton(size: 58)).accessibilityLabel("Cancel \(timer.title)")
-        Button("+1") { store.add(60, to: timer.id) }.buttonStyle(RoundButton(size: 58)).accessibilityLabel("Add a minute to \(timer.title)")
-        Button { timer.isPaused ? store.resume(timer.id) : store.pause(timer.id) } label: {
-          Image(systemName: timer.isPaused ? "play.fill" : "pause.fill").contentTransition(.symbolEffect(.replace))
+        CancelButton(timer: timer) { Image(systemName: "xmark") }.buttonStyle(RoundButton(size: 58)).accessibilityLabel("\(timer.linkFrom == nil ? "Cancel" : "Remove") \(timer.title)")
+        if timer.linkFrom == nil {
+          Button("+1") { store.add(60, to: timer.id) }.buttonStyle(RoundButton(size: 58)).accessibilityLabel("Add a minute to \(timer.title)")
+          Button { timer.isPaused ? store.resume(timer.id) : store.pause(timer.id) } label: {
+            Image(systemName: timer.isPaused ? "play.fill" : "pause.fill").contentTransition(.symbolEffect(.replace))
+          }
+          .buttonStyle(RoundButton(color: .ember, size: 58)).accessibilityLabel(timer.isPaused ? "Resume \(timer.title)" : "Pause \(timer.title)")
+          .sensoryFeedback(.impact(weight: .medium), trigger: timer.isPaused)
         }
-        .buttonStyle(RoundButton(color: .ember, size: 58)).accessibilityLabel(timer.isPaused ? "Resume \(timer.title)" : "Pause \(timer.title)")
-        .sensoryFeedback(.impact(weight: .medium), trigger: timer.isPaused)
       }
     }
     .confirmCancel(timer, isPresented: $cancelling)

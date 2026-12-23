@@ -29,7 +29,7 @@ export type PushResult = 'ok' | 'gone' | 'failed'
 
 /** Sends one push. `gone` means the phone no longer has the app, or never had this token. */
 export async function push(
-  env: ApnsEnv, token: string, payload: unknown, opts: { collapse: string; expires: number; watchFace?: boolean },
+  env: ApnsEnv, token: string, payload: unknown, opts: { collapse: string; expires: number; watchFace?: boolean; clip?: boolean },
 ): Promise<PushResult> {
   if (!env.APNS_KEY || !env.APNS_KEY_ID) return 'failed'
   // Xcode builds and TestFlight builds use different Apple hosts, and a token doesn't say which, so try both.
@@ -39,7 +39,7 @@ export async function push(
         method: 'POST',
         headers: {
           authorization: `bearer ${await providerToken(env)}`,
-          'apns-topic': opts.watchFace ? `${env.APNS_TOPIC}.watchkitapp.push-type.widgets` : env.APNS_TOPIC,
+          'apns-topic': opts.watchFace ? `${env.APNS_TOPIC}.watchkitapp.push-type.widgets` : opts.clip ? `${env.APNS_TOPIC}.Clip` : env.APNS_TOPIC,
           'apns-push-type': opts.watchFace ? 'widgets' : 'alert',
           'apns-priority': '10',
           'apns-collapse-id': opts.collapse,

@@ -6,14 +6,14 @@ const INVITE_DAYS = 7
 /** No look-alikes (0/O, 1/I/L), since someone may read one out loud. */
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
 
-const sha256 = async (s: string) =>
+export const sha256 = async (s: string) =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))]
     .map((b) => b.toString(16).padStart(2, '0')).join('')
 
 /** Codes are compared without spaces, dashes or case. */
-const normal = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, '')
+export const normal = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, '')
 
-function newCode(): string {
+export function newCode(): string {
   let code = ''
   while (code.length < 12) {
     // Drop the values that would make some letters likelier than others.
@@ -145,6 +145,7 @@ export async function deleteAccount(request: Request, env: Env, user: User) {
   const from = await householdOf(env, user)
   await env.DB.batch([
     env.DB.prepare('DELETE FROM settings WHERE user_id = ?').bind(user.id),
+    env.DB.prepare('DELETE FROM links WHERE created_by = ?').bind(user.id),
     env.DB.prepare('DELETE FROM invites WHERE created_by = ?1 OR used_by = ?1').bind(user.id),
     env.DB.prepare('DELETE FROM members WHERE user_id = ?').bind(user.id),
     dropInvites(env, from),

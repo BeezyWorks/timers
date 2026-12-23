@@ -30,6 +30,10 @@ struct HouseTimer: Codable, Identifiable, Equatable, Sendable {
   var offeredBy: String?
   /// Everyone who hasn't answered yet.
   var asked: [String]?
+  /// How many phones outside the household have it, by its link.
+  var guests: Int?
+  /// Who sent me its link, if it came by one. Then it isn't mine to change, only to stop here.
+  var linkFrom: String?
 
   var isPaused: Bool { endsAt == nil }
   var endDate: Date? { endsAt.map { Date(timeIntervalSince1970: $0 / 1000) } }

@@ -4,7 +4,7 @@ import UIKit
 /// The main screen: what's ringing, what's running, and one-tap starts. A list on iPhone, big rings on iPad.
 struct TimersView: View {
   enum Sheet: Identifiable, Hashable {
-    case new, household, presets, manage(String)
+    case new, household, presets, manage(String), link(String), share(String)
     var id: Self { self }
   }
 
@@ -35,6 +35,11 @@ struct TimersView: View {
     .onChange(of: store.timers) { if let id = selected, store.timer(id) == nil { selected = nil } }
     // An invite link opens the household screen, which asks about joining.
     .onChange(of: account.invite, initial: true) { if account.invite != nil { sheet = .household } }
+    .onChange(of: store.openedLink, initial: true) {
+      guard let code = store.openedLink else { return }
+      store.openedLink = nil
+      sheet = .link(code)
+    }
     .task(id: store.timers) {
       ends += 1
       while let next = store.timers.compactMap(\.endDate).filter({ $0 > .now }).min() {
@@ -89,6 +94,8 @@ struct TimersView: View {
     case .new: NewTimerView()
     case .household: HouseholdView()
     case .presets: Closable { PresetsView() }
+    case .link(let code): OpenedLinkView(code: code)
+    case .share(let id): ShareTimerView(id: id)
     case .manage(let id): ManageView(id: id) { selected = nil }.showsProblems(store)
     }
   }
@@ -119,7 +126,7 @@ struct TimersView: View {
   }
 
   #if DEBUG
-    /// `-show new`, `household`, `presets` or `manage` opens that screen at launch.
+    /// `-show new`, `household`, `presets`, `manage` or `share` opens that screen at launch, and `link` with `-code` a link.
     /// `-crowd 1` adds many timers with long names, some of them ringing.
     private func openForScreenshot() {
       if UserDefaults.standard.bool(forKey: "crowd") {
@@ -131,6 +138,8 @@ struct TimersView: View {
       case "new": sheet = .new
       case "household": sheet = .household
       case "presets": sheet = .presets
+      case "link": sheet = UserDefaults.standard.string(forKey: "code").map(Sheet.link)
+      case "share": sheet = store.mine.first { store.isMine($0) }.map { .share($0.id) }
       case "manage": selected = (store.mine.first { !store.company($0).isEmpty } ?? store.mine.first)?.id
       default: break
       }
@@ -148,7 +157,7 @@ struct Notices: View {
         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
       }
     }
-    if (store.isSignedIn && !store.pushesAllowed) || Self.pretend("pushes") {
+    if !store.pushesAllowed || Self.pretend("pushes") {
       Notice(
         symbol: "bell.badge.slash.fill",
         text: "Notifications are off, so timers started or stopped elsewhere may not start or stop on this \(UIDevice.current.model).",

@@ -9,6 +9,8 @@ const MINUTE = 60_000
 const RING_FOR = 60 * MINUTE
 /** How far apart two people's clocks may be before "last" is taken literally. */
 const CLOCK_SKEW = 2_000
+/** Phones one timer can be shared with by link. */
+const MOST_GUESTS = 50
 const LONGEST = 7 * 24 * 60 * MINUTE
 
 type Row = {
@@ -29,6 +31,8 @@ type Row = {
 type Ear = { timerId: string; userId: string; dismissed: number }
 /** Someone who asked to be asked, and hasn't answered yet. It doesn't ring for them. */
 type Offer = { timerId: string; userId: string; fromUser: string }
+/** A phone outside the household that opened the timer's link. It has no account, and it can't change the timer. */
+type Guest = { timerId: string; id: string; token: string | null; clip: number }
 type Phone = { id: string; userId: string; name: string; platform: string; token: string }
 
 /** What a phone or web page can ask for. Times are epoch ms. `at` is when the person did it, which may be before now. */
@@ -59,6 +63,7 @@ export class TimerBox extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS offers (timerId TEXT NOT NULL, userId TEXT NOT NULL, fromUser TEXT NOT NULL, PRIMARY KEY (timerId, userId));
       CREATE TABLE IF NOT EXISTS receipts (code TEXT PRIMARY KEY, timerId TEXT NOT NULL, deviceId TEXT NOT NULL, userId TEXT NOT NULL,
         name TEXT NOT NULL, seq INTEGER NOT NULL, isSet INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS guests (timerId TEXT NOT NULL, id TEXT NOT NULL, token TEXT, clip INTEGER NOT NULL, PRIMARY KEY (timerId, id));
       CREATE TABLE IF NOT EXISTS ended (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS counter (one INTEGER PRIMARY KEY CHECK (one = 1), seq INTEGER NOT NULL);
       INSERT OR IGNORE INTO counter VALUES (1, 0);
@@ -68,6 +73,7 @@ export class TimerBox extends DurableObject<Env> {
   private timer = (id: string) => this.sql.exec<Row>('SELECT * FROM timers WHERE id = ?', id).toArray()[0] as Row | undefined
   private ears = (id: string) => this.sql.exec<Ear>('SELECT * FROM ears WHERE timerId = ?', id).toArray()
   private offers = (id: string) => this.sql.exec<Offer>('SELECT * FROM offers WHERE timerId = ?', id).toArray()
+  private guests = (id: string) => this.sql.exec<Guest>('SELECT * FROM guests WHERE timerId = ?', id).toArray()
   private seq = () => this.sql.exec<{ seq: number }>('SELECT seq FROM counter').one().seq
   private bump = () => this.sql.exec<{ seq: number }>('UPDATE counter SET seq = seq + 1 RETURNING seq').one().seq
 
@@ -97,6 +103,8 @@ export class TimerBox extends DurableObject<Env> {
           offeredBy: offer?.fromUser ?? null,
           /** Everyone who hasn't answered yet. */
           asked: offers.map((o) => o.userId),
+          /** How many phones outside the household have it, by its link. */
+          guests: this.guests(t.id).length,
           people: ears.map((e) => ({
             id: e.userId, dismissed: Boolean(e.dismissed),
             phones: phones.filter((p) => p.userId === e.userId).map((p) => ({ name: p.name, isSet: Boolean(p.isSet) })),
@@ -195,7 +203,11 @@ export class TimerBox extends DurableObject<Env> {
         // It must be this ring: someone may have added time since.
         if (!mine || t.endsAt === null || Math.abs(t.endsAt - op.endsAt) > 1000) return { ok: true }
         this.sql.exec('UPDATE ears SET dismissed = 1 WHERE timerId = ? AND userId = ?', t.id, user.id)
-        if (this.ears(t.id).every((e) => e.dismissed)) return this.end(t, user, fromDevice, [user.id])
+        if (this.ears(t.id).every((e) => e.dismissed)) {
+          // The App Clip rings only when told to, so don't let a quick Stop here beat that.
+          if (!t.rang) this.ctx.waitUntil(this.tellGuests(t, this.guests(t.id), 'ring', 'Time’s up'))
+          return this.end(t, user, fromDevice, [user.id], true)
+        }
         await this.changed(t.id, user, fromDevice, [], [user.id])
         return { ok: true }
       case 'cancel':
@@ -208,6 +220,34 @@ export class TimerBox extends DurableObject<Env> {
   /** A phone says it has set the alarm it was sent. The code is the only proof it needs, and only good for that. */
   receipt(code: string) {
     this.sql.exec('UPDATE receipts SET isSet = 1 WHERE code = ?', code)
+  }
+
+  /** One timer, as someone with its link may see it. */
+  peek(id: string) {
+    const t = this.timer(id)
+    if (!t) return null
+    return { now: Date.now(), seq: this.seq(), owner: t.owner, timer: { id: t.id, label: t.label, total: t.total, endsAt: t.endsAt, left: t.left } }
+  }
+
+  hasGuest(id: string, guest: string): boolean {
+    return this.guests(id).some((g) => g.id === guest)
+  }
+
+  /** The App Clip and the app that replaces it use the same id, but not the same push token. */
+  addGuest(id: string, guest: string, token: string | null, clip: boolean): 'ok' | 'over' | 'full' {
+    if (!this.timer(id)) return 'over'
+    const guests = this.guests(id)
+    const known = guests.some((g) => g.id === guest)
+    if (!known && guests.length >= MOST_GUESTS) return 'full'
+    this.sql.exec(`INSERT INTO guests VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO UPDATE
+      SET token = CASE WHEN clip = ?4 THEN COALESCE(?3, token) ELSE ?3 END, clip = ?4`, id, guest, token, clip ? 1 : 0)
+    if (!known) this.bump()
+    return 'ok'
+  }
+
+  removeGuest(id: string, guest: string) {
+    this.sql.exec('DELETE FROM guests WHERE timerId = ? AND id = ?', id, guest)
+    if (this.timer(id)) this.bump()
   }
 
   /** Why this person can't change households yet, if there is a reason. */
@@ -237,6 +277,7 @@ export class TimerBox extends DurableObject<Env> {
       if (!t.rang) {
         this.sql.exec('UPDATE timers SET rang = 1 WHERE id = ?', t.id)
         this.ctx.waitUntil(this.tell(t, this.ears(t.id).filter((e) => !e.dismissed).map((e) => e.userId), null, 'ring', 'Time’s up'))
+        this.ctx.waitUntil(this.tellGuests(t, this.guests(t.id), 'ring', 'Time’s up'))
         const late = this.offers(t.id).map((o) => o.userId)
         if (late.length) {
           this.sql.exec('DELETE FROM offers WHERE timerId = ?', t.id)
@@ -247,14 +288,20 @@ export class TimerBox extends DurableObject<Env> {
         await this.end(t, null, null, this.ears(t.id).map((e) => e.userId))
       }
     }
-    this.sql.exec('DELETE FROM ended WHERE at < ?', now - 24 * 60 * MINUTE)
+    this.sql.exec('DELETE FROM ended WHERE at <= ?', now - 24 * 60 * MINUTE)
+    this.sql.exec('DELETE FROM guests WHERE timerId NOT IN (SELECT id FROM timers UNION SELECT id FROM ended)')
     await this.schedule()
   }
 
   private async schedule() {
-    const { at } = this.sql
+    const { at: next } = this.sql
       .exec<{ at: number | null }>(`SELECT MIN(CASE WHEN rang THEN endsAt + ${RING_FOR} ELSE endsAt END) AS at FROM timers WHERE endsAt IS NOT NULL`)
       .one()
+    // Guests outlive a timer that rang by a day. Without another timer nothing else would clear them away.
+    const { at: clear } = this.sql
+      .exec<{ at: number | null }>(`SELECT MIN(at) + ${24 * 60 * MINUTE} AS at FROM ended WHERE id IN (SELECT timerId FROM guests)`)
+      .one()
+    const at = next === null || clear === null ? (next ?? clear) : Math.min(next, clear)
     if (at === null) await this.ctx.storage.deleteAlarm()
     else await this.ctx.storage.setAlarm(at)
   }
@@ -272,7 +319,10 @@ export class TimerBox extends DurableObject<Env> {
     return { ring: others.filter((id) => !asks(id)), ask: others.filter(asks) }
   }
 
-  private async end(t: Row, by: User | null, fromDevice: string | null, tell: string[]): Promise<{ ok: true }> {
+  /** `stillRings`: everyone here stopped their own ring, which doesn't stop a guest's. */
+  private async end(t: Row, by: User | null, fromDevice: string | null, tell: string[], stillRings = false): Promise<{ ok: true }> {
+    const guests = stillRings ? [] : this.guests(t.id)
+    if (!stillRings) this.sql.exec('DELETE FROM guests WHERE timerId = ?', t.id)
     // Their question goes away too.
     tell = [...new Set([...tell, ...this.offers(t.id).map((o) => o.userId)])]
     this.sql.exec('DELETE FROM timers WHERE id = ?', t.id)
@@ -282,7 +332,8 @@ export class TimerBox extends DurableObject<Env> {
     this.sql.exec('INSERT OR REPLACE INTO ended VALUES (?, ?)', t.id, Date.now())
     this.bump()
     await this.schedule()
-    this.ctx.waitUntil(this.tell({ ...t, endsAt: null, left: null }, tell, fromDevice, 'off', by ? `Stopped by ${by.name}` : 'Stopped'))
+    const [gone, why] = [{ ...t, endsAt: null, left: null }, by ? `Stopped by ${by.name}` : 'Stopped']
+    this.ctx.waitUntil(Promise.all([this.tell(gone, tell, fromDevice, 'off', why), this.tellGuests(gone, guests, 'off', why)]))
     return { ok: true }
   }
 
@@ -304,7 +355,28 @@ export class TimerBox extends DurableObject<Env> {
       this.tell(t, on.filter((u) => loud.includes(u)), fromDevice, 'handed', `From ${by.name}: ${status}`),
       this.tell(t, on.filter((u) => !loud.includes(u)), fromDevice, 'on', status),
       this.tell(t, who.filter((u) => !on.includes(u)), fromDevice, 'off', 'Won’t ring here'),
+      // Who else it rings for is nothing to a guest.
+      ...(only || loud.length ? [] : [this.tellGuests(t, this.guests(id), 'on', status)]),
     ]))
+  }
+
+  /** The same pushes for phones outside the household. They learn nothing about who else has the timer. */
+  private async tellGuests(t: Row, guests: Guest[], kind: 'on' | 'off' | 'ring', body: string) {
+    const seq = this.seq()
+    await Promise.all(guests.map(async (g) => {
+      if (!g.token) return
+      const result = await push(this.env, g.token, {
+        aps: {
+          alert: { title: t.label || 'Timer', body },
+          'mutable-content': 1,
+          'content-available': 1,
+          'thread-id': 'timers',
+          ...(kind === 'ring' ? { sound: 'default', 'interruption-level': 'time-sensitive' } : { 'interruption-level': 'passive' }),
+        },
+        timer: { id: t.id, label: t.label, kind, endsAt: t.endsAt, left: t.left, total: t.total, seq, user: 'guest', others: false },
+      }, { collapse: t.id, expires: (kind === 'off' ? Date.now() : (t.endsAt ?? Date.now() + 24 * 60 * MINUTE)) + RING_FOR, clip: Boolean(g.clip) })
+      if (result === 'gone') this.sql.exec('UPDATE guests SET token = NULL WHERE timerId = ? AND id = ? AND token = ?', t.id, g.id, g.token)
+    }))
   }
 
   /**

@@ -11,6 +11,7 @@ struct ManageView: View {
   var close: () -> Void
   @State private var name = ""
   @State private var leaving = false
+  @State private var sharingLink = false
   @FocusState private var naming: Bool
 
   var body: some View {
@@ -29,41 +30,66 @@ struct ManageView: View {
         Section {
           VStack(spacing: 24) {
             BigRing(timer: timer).frame(maxWidth: 290)
-            if timer.isOver() { StopButtons(timer: timer) } else { controls(timer) }
+            if timer.isOver() { StopButtons(timer: timer) } else if timer.linkFrom == nil { controls(timer) }
           }
           .frame(maxWidth: .infinity)
         }
         .listRowBackground(Color.clear).listRowInsets(.init(top: 4, leading: 4, bottom: 8, trailing: 4))
-      } else if !timer.isOver() {
+      } else if !timer.isOver(), timer.linkFrom == nil {
         Section { HStack(spacing: 14) { nudges(timer) }.frame(maxWidth: .infinity) }.listRowBackground(Color.clear)
       }
 
-      Section {
-        TextField("Name", text: $name, prompt: Text("Name")).focused($naming).submitLabel(.done).onSubmit { rename(timer) }
-      }
-      .onAppear { name = timer.label }
-      .onDisappear { rename(timer) }
-      .onChange(of: naming) { if !naming { rename(timer) } }
-      .onChange(of: timer.label) { if !naming { name = timer.label } }
-
-      if !store.others.isEmpty { sharing(timer) }
-      if let source = timer.source { LabeledContent("Made in", value: source) }
-
-      Section {
-        if !timer.label.isEmpty, !store.settings.presets.contains(where: { $0.label == timer.label && $0.total == timer.total }) {
-          Button("Save as a preset") {
-            var settings = store.settings
-            settings.presets.append(.init(label: timer.label, total: timer.total))
-            store.save(settings)
-          }
-        }
-        if !showsRing { CancelButton(timer: timer) { Text("Cancel timer").foregroundStyle(.red) } }
-      }
-      .foregroundStyle(Color.ember)
+      if let from = timer.linkFrom { visiting(timer, from) } else { own(timer) }
     }
     .tint(.flame)
     .listSectionSpacing(.compact)
     .confirmLeaving(timer, isPresented: $leaving)
+    .sheet(isPresented: $sharingLink) { ShareTimerView(id: timer.id).tint(.ember) }
+  }
+
+  /// It came by a link, so all there is to do is stop having it.
+  private func visiting(_ timer: HouseTimer, _ from: String) -> some View {
+    Section {
+      LabeledContent("Shared by", value: from)
+      Button("Remove from this \(UIDevice.current.model)", role: .destructive) { store.cancel(timer.id) }
+    } footer: {
+      Text("Only \(from) can change it. If they pause it, add time or cancel, it changes here too.")
+    }
+  }
+
+  @ViewBuilder private func own(_ timer: HouseTimer) -> some View {
+    Section {
+      TextField("Name", text: $name, prompt: Text("Name")).focused($naming).submitLabel(.done).onSubmit { rename(timer) }
+    }
+    .onAppear { name = timer.label }
+    .onDisappear { rename(timer) }
+    .onChange(of: naming) { if !naming { rename(timer) } }
+    .onChange(of: timer.label) { if !naming { name = timer.label } }
+
+    if !store.others.isEmpty { sharing(timer) }
+    if store.isMine(timer), !timer.isOver() { byLink(timer) }
+    if let source = timer.source { LabeledContent("Made in", value: source) }
+
+    Section {
+      if !timer.label.isEmpty, !store.settings.presets.contains(where: { $0.label == timer.label && $0.total == timer.total }) {
+        Button("Save as a preset") {
+          var settings = store.settings
+          settings.presets.append(.init(label: timer.label, total: timer.total))
+          store.save(settings)
+        }
+      }
+      if !showsRing { CancelButton(timer: timer) { Text("Cancel timer").foregroundStyle(.red) } }
+    }
+    .foregroundStyle(Color.ember)
+  }
+
+  private func byLink(_ timer: HouseTimer) -> some View {
+    Section {
+      Button("Share with someone else", systemImage: "qrcode") { sharingLink = true }.foregroundStyle(Color.ember)
+    } footer: {
+      let guests = timer.guests ?? 0
+      Text(guests == 0 ? "With a link or QR code, for people outside your household." : guests == 1 ? "1 phone has it by your link." : "\(guests) phones have it by your link.")
+    }
   }
 
   @ViewBuilder private func sharing(_ timer: HouseTimer) -> some View {

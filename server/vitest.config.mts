@@ -7,7 +7,13 @@ import { defineConfig } from 'vitest/config'
 let pushes: unknown[] = []
 async function outside(request: Request) {
   const url = new URL(request.url)
-  if (url.host === 'push.test') return Response.json(pushes.splice(0))
+  if (url.host === 'push.test') {
+    // Test files run side by side, so links.test.ts has an inbox of its own.
+    const mine = (p: any) => p.token.startsWith('link_') === (url.pathname === '/link')
+    const read = pushes.filter(mine)
+    pushes = pushes.filter((p) => !mine(p))
+    return Response.json(read)
+  }
   const token = url.pathname.split('/').pop()!
   const sandbox = url.host.includes('sandbox')
   if (token.startsWith('dead') || token.startsWith('dev') !== sandbox)

@@ -18,11 +18,23 @@ struct PushedTimer: Sendable {
     receipt = t["receipt"] as? String
     wish = AlarmWish(
       id: id, label: t["label"] as? String ?? "", total: t["total"] as? Double ?? 0, endsAt: t["endsAt"] as? Double,
-      on: kind != "off", others: t["others"] as? Bool ?? false)
+      on: kind != "off", others: t["others"] as? Bool ?? false,
+      guest: user == Self.guest)
+  }
+
+  /// The `user` of a push for a timer that came by a link.
+  static let guest = "guest"
+  /// The ids of those timers still wanted here. One that was removed may still get a push.
+  static var guestTimers: [String] {
+    get { UserDefaults(suiteName: AlarmBook.group)?.stringArray(forKey: "guestTimers") ?? [] }
+    set { UserDefaults(suiteName: AlarmBook.group)?.set(newValue, forKey: "guestTimers") }
   }
 
   /// Whether the push is for whoever is signed in here. After a sign-out, one may still be on its way.
-  var isForMe: Bool { UserDefaults(suiteName: AlarmBook.group)?.string(forKey: "user") == user }
+  var isForMe: Bool {
+    if user == Self.guest { return Self.guestTimers.contains(wish.id) }
+    return UserDefaults(suiteName: AlarmBook.group)?.string(forKey: "user") == user
+  }
 
   /// Throws if this phone couldn't set the alarm.
   func act() async throws {

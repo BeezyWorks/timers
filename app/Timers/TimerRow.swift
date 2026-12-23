@@ -31,16 +31,18 @@ struct TimerRow: View {
       .accessibilityHint("Opens the timer")
 
       HStack(spacing: 12) {
-        Button("+1") { store.add(60, to: timer.id) }.buttonStyle(RoundButton(size: 50))
-          .accessibilityLabel("Add a minute to \(timer.title)")
-        PauseRing(timer: timer, size: 60)
+        if timer.linkFrom == nil {
+          Button("+1") { store.add(60, to: timer.id) }.buttonStyle(RoundButton(size: 50))
+            .accessibilityLabel("Add a minute to \(timer.title)")
+          PauseRing(timer: timer, size: 60)
+        } else { Ticking(timer: timer) { now in Ring(timer: timer, now: now, width: 4) }.frame(width: 60, height: 60) }
       }
     }
     .padding(.vertical, 2)
     .swipeActions(edge: .trailing) {
-      Button("Cancel", systemImage: "xmark") { cancelling = !store.cancelIfAlone(timer) }.tint(.red)
+      Button(timer.linkFrom == nil ? "Cancel" : "Remove", systemImage: "xmark") { cancelling = !store.cancelIfAlone(timer) }.tint(.red)
     }
-    .swipeActions(edge: .leading) { Button("+5 min") { store.add(300, to: timer.id) }.tint(Color.flame) }
+    .swipeActions(edge: .leading) { if timer.linkFrom == nil { Button("+5 min") { store.add(300, to: timer.id) }.tint(Color.flame) } }
     .contextMenu { TimerMenu(timer: timer, open: open) { cancelling = !store.cancelIfAlone(timer) } }
     .confirmCancel(timer, isPresented: $cancelling)
   }
@@ -53,7 +55,7 @@ extension HouseTimer {
     let company = store.company(self)
     if !company.isEmpty { parts.append("also for \(store.names(company))") }
     if shared { parts.append("shown to the household") }
-    if let source { parts.append("from \(source)") }
+    if let from = linkFrom ?? source { parts.append("from \(from)") }
     return parts.joined(separator: ", ")
   }
 }
@@ -88,7 +90,7 @@ private struct Caption: View {
       Text(timer.title).lineLimit(1)
       Company(timer: timer).fixedSize()
       if timer.isPaused { Text("paused").foregroundStyle(.secondary).fixedSize() }
-      if let source = timer.source { Text("from \(source)").foregroundStyle(.secondary).lineLimit(1) }
+      if let source = timer.linkFrom ?? timer.source { Text("from \(source)").foregroundStyle(.secondary).lineLimit(1) }
       if timer.shared { Image(systemName: "eye").foregroundStyle(.secondary).imageScale(.small) }
     }
   }
@@ -184,7 +186,7 @@ struct StopButtons: View {
         Button(alone ? "Stop" : "Stop mine") { store.dismiss(timer.id) }
           .buttonStyle(onOrange ? WideButton(fill: .init(.black), text: .alarm) : .main)
           .accessibilityHint(alone ? "" : "Keeps ringing for \(store.names(store.company(timer)))")
-        if alone {
+        if timer.linkFrom != nil {} else if alone {
           more.buttonStyle(onOrange ? WideButton(fill: .init(.black.opacity(0.13)), text: .black) : .quiet)
             .frame(maxWidth: type.isAccessibilitySize ? nil : 130)
         } else {
@@ -258,6 +260,12 @@ struct TimerMenu: View {
   var cancel: () -> Void
 
   var body: some View {
+    if timer.linkFrom != nil {
+      Button("Remove from this \(UIDevice.current.model)", systemImage: "xmark", role: .destructive, action: cancel)
+    } else { all }
+  }
+
+  @ViewBuilder private var all: some View {
     Button(timer.isPaused ? "Resume" : "Pause", systemImage: timer.isPaused ? "play" : "pause") {
       timer.isPaused ? store.resume(timer.id) : store.pause(timer.id)
     }

@@ -21,7 +21,7 @@ struct TimerActivity: Widget {
           Name(meta: context.attributes.metadata)
         }
         Spacer(minLength: 0)
-        More(state: context.state, size: 50)
+        if context.attributes.metadata?.guest != true { More(state: context.state, size: 50) }
         PauseRing(state: context.state, meta: context.attributes.metadata, size: 58)
       }
       .padding(.horizontal, 18).padding(.vertical, 14)
@@ -37,7 +37,7 @@ struct TimerActivity: Widget {
         }
         DynamicIslandExpandedRegion(.trailing) {
           HStack(spacing: 10) {
-            More(state: context.state, size: 46)
+            if context.attributes.metadata?.guest != true { More(state: context.state, size: 46) }
             PauseRing(state: context.state, meta: context.attributes.metadata, size: 54)
           }
           .padding(.top, 6).padding(.trailing, 4)
@@ -99,6 +99,10 @@ private struct PauseRing: View {
   var meta: TimerMeta?
   var size: CGFloat
   var body: some View {
+    if meta?.guest == true { Rim(state: state, meta: meta, width: 4).frame(width: size, height: size) } else { button }
+  }
+
+  private var button: some View {
     Button(intent: PauseOrResume(id: state.alarmID.uuidString)) {
       Rim(state: state, meta: meta, width: 4)
         .overlay { Image(systemName: state.isPaused ? "play.fill" : "pause.fill").font(.system(size: size * 0.33)).foregroundStyle(flame) }
