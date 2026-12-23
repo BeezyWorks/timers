@@ -110,5 +110,6 @@ jobs:
             "$SHIP_USER@$SHIP_HOST" 'zsh -l -s' <<REMOTE
           export SHIP_REPORT_SHA='$GITHUB_SHA'
           cd ~/Projects/Timers
+          git pull --quiet --ff-only
           exec scripts/ship-gui.sh v$VERSION
           REMOTE

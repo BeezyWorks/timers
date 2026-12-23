@@ -49,10 +49,10 @@ upload() {
   local keydir="$HOME/.appstoreconnect/private_keys" out
   mkdir -p "$keydir"
   [[ -f "$keydir/AuthKey_$KEY_ID.p8" ]] || cp "$KEY" "$keydir/AuthKey_$KEY_ID.p8"
-  # altool can print an error and still exit 0.
+  # altool can fail and still exit 0. It also prints harmless ERROR lines when it works, so only its verdict counts.
   out="$(xcrun altool --upload-app --type ios --file "$1" --apiKey "$KEY_ID" --apiIssuer "$ISSUER" 2>&1)" || { echo "$out"; return 1; }
   echo "$out"
-  ! grep -qE "ERROR:|UPLOAD FAILED" <<<"$out"
+  grep -qE "UPLOAD SUCCEEDED|No errors uploading" <<<"$out"
 }
 
 # --- resubmit: upload an .ipa whose upload failed --------------------------
