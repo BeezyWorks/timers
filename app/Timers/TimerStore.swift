@@ -274,7 +274,7 @@ final class TimerStore {
     print("alarm not set:", error)
     problem = alarmsAllowed
       ? "iOS didn’t set that alarm, so it won’t ring here. (\(error.localizedDescription))"
-      : "Beezy Timers isn’t allowed to set alarms, so it won’t ring here. Turn on Alarms for Beezy Timers in Settings."
+      : "Sync Timers isn’t allowed to set alarms, so it won’t ring here. Turn on Alarms for Sync Timers in Settings."
   }
 
   /// Waits until this phone's alarms are as last asked.
