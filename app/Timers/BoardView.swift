@@ -91,11 +91,11 @@ private struct RingCard: View {
       HStack(spacing: 14) {
         CancelButton(timer: timer) { Image(systemName: "xmark") }.buttonStyle(RoundButton(size: 58)).accessibilityLabel("\(timer.linkFrom == nil ? "Cancel" : "Remove") \(timer.title)")
         if timer.linkFrom == nil {
-          Button("+1") { store.add(60, to: timer.id) }.buttonStyle(RoundButton(size: 58)).accessibilityLabel("Add a minute to \(timer.title)")
+          MinuteOrSkip(timer: timer, size: 58)
           Button { timer.isPaused ? store.resume(timer.id) : store.pause(timer.id) } label: {
             Image(systemName: timer.isPaused ? "play.fill" : "pause.fill").contentTransition(.symbolEffect(.replace))
           }
-          .buttonStyle(RoundButton(color: .ember, size: 58)).accessibilityLabel(timer.isPaused ? "Resume \(timer.title)" : "Pause \(timer.title)")
+          .buttonStyle(RoundButton(color: .ember, size: 58)).accessibilityLabel(timer.isReady ? "Start \(timer.title)" : timer.isPaused ? "Resume \(timer.title)" : "Pause \(timer.title)")
           .sensoryFeedback(.impact(weight: .medium), trigger: timer.isPaused)
         }
       }

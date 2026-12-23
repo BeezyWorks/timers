@@ -3,6 +3,7 @@ import { DurableObject } from 'cloudflare:workers'
 import { push } from './apns'
 import type { User } from './auth'
 import type { Env } from './env'
+import { isLast, labelOf, lengthOf, nextOf, type Pomodoro } from './pomodoro'
 
 const MINUTE = 60_000
 /** A ring nobody answers is dropped after this. */
@@ -26,7 +27,10 @@ type Row = {
   rang: number
   changedAt: number
   source: string | null
+  /** A `Pomodoro` as JSON, if it is one. */
+  pomodoro: string | null
 }
+const pomodoroOf = (t: Row): Pomodoro | null => (t.pomodoro ? JSON.parse(t.pomodoro) : null)
 /** Someone the timer rings for. */
 type Ear = { timerId: string; userId: string; dismissed: number }
 /** Someone who asked to be asked, and hasn't answered yet. It doesn't ring for them. */
@@ -37,7 +41,9 @@ type Phone = { id: string; userId: string; name: string; platform: string; token
 
 /** What a phone or web page can ask for. Times are epoch ms. `at` is when the person did it, which may be before now. */
 export type Op =
-  | { op: 'start'; id: string; at: number; label: string; total: number; endsAt: number; shared: boolean; people?: string[]; source?: string }
+  | { op: 'start'; id: string; at: number; label: string; total: number; endsAt: number; shared: boolean; people?: string[]; source?: string; pomodoro?: Pomodoro }
+  /** Starts round `step` of a Pomodoro. */
+  | { op: 'next'; id: string; at: number; step: number; endsAt: number }
   | { op: 'time'; id: string; at: number; total: number; endsAt?: number; left?: number }
   | { op: 'label'; id: string; label: string }
   | { op: 'share'; id: string; shared: boolean }
@@ -68,6 +74,8 @@ export class TimerBox extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS counter (one INTEGER PRIMARY KEY CHECK (one = 1), seq INTEGER NOT NULL);
       INSERT OR IGNORE INTO counter VALUES (1, 0);
     `)
+    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('timers') WHERE name = 'pomodoro'").toArray().length)
+      this.sql.exec('ALTER TABLE timers ADD COLUMN pomodoro TEXT')
   }
 
   private timer = (id: string) => this.sql.exec<Row>('SELECT * FROM timers WHERE id = ?', id).toArray()[0] as Row | undefined
@@ -97,7 +105,7 @@ export class TimerBox extends DurableObject<Env> {
           .toArray()
         return [{
           id: t.id, label: t.label, owner: t.owner, shared: Boolean(t.shared), total: t.total,
-          endsAt: t.endsAt, left: t.left, source: t.source,
+          endsAt: t.endsAt, left: t.left, source: t.source, pomodoro: pomodoroOf(t),
           rings: Boolean(mine && !mine.dismissed),
           /** Who wants to share it with me, until I answer. */
           offeredBy: offer?.fromUser ?? null,
@@ -120,12 +128,14 @@ export class TimerBox extends DurableObject<Env> {
       // A retry of one that arrived, even if it has ended since, must not start it again.
       const known = this.timer(op.id) || this.sql.exec('SELECT 1 FROM ended WHERE id = ?', op.id).toArray().length
       if (known) return { ok: true }
-      if (op.endsAt <= now) return refuse('over', 'That timer already ended.')
+      // A Pomodoro goes on after a round ends, so one that reached a later round with no signal still counts.
+      if (op.endsAt <= now && !op.pomodoro) return refuse('over', 'That timer already ended.')
       if (op.endsAt - now > LONGEST) return refuse('long', 'Timers can be up to a week long.')
       const people = await this.members(user.id, op.people ?? [])
       if (!people) return refuse('person', 'That person isn’t in your household.')
-      this.sql.exec('INSERT INTO timers (id, label, owner, shared, total, endsAt, changedAt, source) VALUES (?,?,?,?,?,?,?,?)',
-        op.id, op.label, user.id, op.shared ? 1 : 0, op.total, op.endsAt, Math.min(op.at, now), op.source ?? null)
+      this.sql.exec('INSERT INTO timers (id, label, owner, shared, total, endsAt, rang, changedAt, source, pomodoro) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        op.id, op.label, user.id, op.shared ? 1 : 0, op.total, op.endsAt, op.endsAt <= now ? 1 : 0, Math.min(op.at, now),
+        op.source ?? null, op.pomodoro ? JSON.stringify(op.pomodoro) : null)
       for (const p of new Set([user.id, ...people.ring])) this.sql.exec('INSERT INTO ears (timerId, userId) VALUES (?,?)', op.id, p)
       for (const p of people.ask) this.sql.exec('INSERT INTO offers VALUES (?,?,?)', op.id, p, user.id)
       await this.changed(op.id, user, fromDevice, people.ring)
@@ -151,6 +161,15 @@ export class TimerBox extends DurableObject<Env> {
         this.sql.exec('UPDATE timers SET total = ?, endsAt = ?, left = ?, rang = 0, changedAt = ? WHERE id = ?',
           op.total, op.endsAt ?? null, op.endsAt === undefined ? op.left! : null, at, t.id)
         this.sql.exec('UPDATE ears SET dismissed = 0 WHERE timerId = ?', t.id)
+        break
+      }
+      case 'next': {
+        const p = pomodoroOf(t)
+        const at = Math.min(op.at, now)
+        if (!p || op.step >= p.rounds * 2 || at < t.changedAt - CLOCK_SKEW) return { ok: true }
+        if (op.endsAt - now > LONGEST) return refuse('long', 'Timers can be up to a week long.')
+        // A round that came and went with no signal is not refused, since the ones after it are on their way.
+        this.goTo(t, { ...p, step: op.step }, op.endsAt, at)
         break
       }
       case 'label':
@@ -206,6 +225,7 @@ export class TimerBox extends DurableObject<Env> {
         if (this.ears(t.id).every((e) => e.dismissed)) {
           // The App Clip rings only when told to, so don't let a quick Stop here beat that.
           if (!t.rang) this.ctx.waitUntil(this.tellGuests(t, this.guests(t.id), 'ring', 'Time’s up'))
+          if (await this.waitForNext(t, user, fromDevice)) return { ok: true }
           return this.end(t, user, fromDevice, [user.id], true)
         }
         await this.changed(t.id, user, fromDevice, [], [user.id])
@@ -285,7 +305,7 @@ export class TimerBox extends DurableObject<Env> {
           this.ctx.waitUntil(this.tell(t, late, null, 'off', 'It ended before you answered'))
         }
       } else if (t.endsAt! + RING_FOR <= now) {
-        await this.end(t, null, null, this.ears(t.id).map((e) => e.userId))
+        if (!(await this.waitForNext(t, null, null))) await this.end(t, null, null, this.ears(t.id).map((e) => e.userId))
       }
     }
     this.sql.exec('DELETE FROM ended WHERE at <= ?', now - 24 * 60 * MINUTE)
@@ -319,6 +339,23 @@ export class TimerBox extends DurableObject<Env> {
     return { ring: others.filter((id) => !asks(id)), ask: others.filter(asks) }
   }
 
+  /** Puts a Pomodoro at a round, running until `endsAt` or, with null, ready to start. */
+  private goTo(t: Row, p: Pomodoro, endsAt: number | null, at: number) {
+    this.sql.exec('UPDATE timers SET pomodoro = ?, label = ?, total = ?, endsAt = ?, left = ?, rang = ?, changedAt = ? WHERE id = ?',
+      JSON.stringify(p), labelOf(p), lengthOf(p), endsAt, endsAt === null ? lengthOf(p) : null, endsAt !== null && endsAt <= Date.now() ? 1 : 0, at, t.id)
+    this.sql.exec('UPDATE ears SET dismissed = 0 WHERE timerId = ?', t.id)
+  }
+
+  /** A Pomodoro's ring was stopped, or nobody answered it: the next round waits to be started. False if there is none. */
+  private async waitForNext(t: Row, by: User | null, fromDevice: string | null): Promise<boolean> {
+    const p = pomodoroOf(t)
+    if (!p || isLast(p)) return false
+    this.goTo(t, nextOf(p), null, Date.now())
+    // Only these people, because a guest's phone may go on ringing.
+    await this.changed(t.id, by, fromDevice, [], this.ears(t.id).map((e) => e.userId))
+    return true
+  }
+
   /** `stillRings`: everyone here stopped their own ring, which doesn't stop a guest's. */
   private async end(t: Row, by: User | null, fromDevice: string | null, tell: string[], stillRings = false): Promise<{ ok: true }> {
     const guests = stillRings ? [] : this.guests(t.id)
@@ -342,17 +379,17 @@ export class TimerBox extends DurableObject<Env> {
   }
 
   /** `loud` people are being handed the timer. `only` limits who is told; otherwise everyone it rings for. */
-  private async changed(id: string, by: User, fromDevice: string | null, loud: string[] = [], only?: string[]) {
+  private async changed(id: string, by: User | null, fromDevice: string | null, loud: string[] = [], only?: string[]) {
     this.bump()
     await this.schedule()
     const t = this.timer(id)!
     const ears = this.ears(id)
     const time = span(t.endsAt === null ? t.left! : t.endsAt - Date.now())
-    const status = t.endsAt === null ? `Paused with ${time} left` : `${time} left`
+    const status = t.pomodoro && t.left === t.total ? `Ready to start, ${time}` : t.endsAt === null ? `Paused with ${time} left` : `${time} left`
     const who = only ?? ears.map((e) => e.userId)
     const on = who.filter((u) => ears.some((e) => e.userId === u && !e.dismissed))
     this.ctx.waitUntil(Promise.all([
-      this.tell(t, on.filter((u) => loud.includes(u)), fromDevice, 'handed', `From ${by.name}: ${status}`),
+      this.tell(t, on.filter((u) => loud.includes(u)), fromDevice, 'handed', `From ${by?.name}: ${status}`),
       this.tell(t, on.filter((u) => !loud.includes(u)), fromDevice, 'on', status),
       this.tell(t, who.filter((u) => !on.includes(u)), fromDevice, 'off', 'Won’t ring here'),
       // Who else it rings for is nothing to a guest.
@@ -422,6 +459,7 @@ export class TimerBox extends DurableObject<Env> {
         // Not a `timer`, which an app from before offers would set an alarm for.
         ...(kind === 'offer' ? { offer: { id: t.id, user: d.userId } } : {
           timer: { id: t.id, label: t.label, kind, endsAt: t.endsAt, left: t.left, total: t.total, seq, receipt, user: d.userId,
+            ...(t.pomodoro ? { pomodoro: pomodoroOf(t) } : {}),
             others: ringing.some((e) => e.userId !== d.userId) },
         }),
       }, {

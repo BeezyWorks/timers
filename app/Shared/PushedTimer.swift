@@ -16,10 +16,11 @@ struct PushedTimer: Sendable {
     self.seq = seq
     self.user = user
     receipt = t["receipt"] as? String
+    let rounds = (t["pomodoro"] as? [String: Any]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }
     wish = AlarmWish(
       id: id, label: t["label"] as? String ?? "", total: t["total"] as? Double ?? 0, endsAt: t["endsAt"] as? Double,
       on: kind != "off", others: t["others"] as? Bool ?? false,
-      guest: user == Self.guest)
+      guest: user == Self.guest, pomodoro: rounds.flatMap { try? JSONDecoder().decode(Pomodoro.self, from: $0) })
   }
 
   /// The `user` of a push for a timer that came by a link.

@@ -16,6 +16,11 @@ struct PresetsView: View {
       .onDelete { gone in change { $0.remove(atOffsets: gone) } }
       .onMove { from, to in change { $0.move(fromOffsets: from, toOffset: to) } }
       Button("Add a preset", systemImage: "plus") { editing = .init(label: "", total: 10 * 60_000) }
+      Section {
+        NavigationLink { PomodoroEditor(rounds: store.settings.pomodoro) } label: {
+          LabeledContent("Pomodoro", value: store.settings.pomodoro.lengths)
+        }
+      }
     }
     .navigationTitle("Presets").navigationBarTitleDisplayMode(.inline)
     .toolbar { EditButton() }
@@ -35,6 +40,42 @@ struct PresetsView: View {
     var settings = store.settings
     work(&settings.presets)
     store.save(settings)
+  }
+}
+
+extension Pomodoro {
+  /// 25/5 min
+  var lengths: String { "\(Int(focus / 60_000))/\(Int(short / 60_000)) min" }
+}
+
+/// How long a new Pomodoro's rounds are. One that is running keeps its own.
+private struct PomodoroEditor: View {
+  @Environment(TimerStore.self) private var store
+  @State var rounds: Pomodoro
+
+  var body: some View {
+    Form {
+      Section {
+        minutes("Focus", $rounds.focus, 5...120, by: 5)
+        minutes("Break", $rounds.short, 1...30, by: 1)
+        minutes("Long break", $rounds.long, 5...60, by: 5)
+        Stepper(value: $rounds.rounds, in: 2...8) { LabeledContent("Rounds", value: "\(rounds.rounds)") }
+      } footer: {
+        Text("Focus, then a break. After \(rounds.rounds) rounds the break is a long one. Each round waits for you to start it.")
+      }
+    }
+    .navigationTitle("Pomodoro").navigationBarTitleDisplayMode(.inline)
+    .onDisappear {
+      guard rounds != store.settings.pomodoro else { return }
+      var settings = store.settings
+      settings.pomodoro = rounds
+      store.save(settings)
+    }
+  }
+
+  private func minutes(_ name: String, _ length: Binding<Double>, _ range: ClosedRange<Int>, by step: Int) -> some View {
+    let value = Binding { Int(length.wrappedValue / 60_000) } set: { length.wrappedValue = Double($0) * 60_000 }
+    return Stepper(value: value, in: range, step: step) { LabeledContent(name, value: Length.short(length.wrappedValue / 1000)) }
   }
 }
 

@@ -45,6 +45,23 @@ struct AddMinute: LiveActivityIntent {
   }
 }
 
+/// Goes on to a Pomodoro's next round, at its end or before.
+struct NextRound: LiveActivityIntent {
+  static let title: LocalizedStringResource = "Start the next round"
+  static let isDiscoverable = false
+  @Parameter(title: "Timer") var id: String
+  /// The round the button was made for.
+  @Parameter(title: "Round") var step: Int
+  init() {}
+  init(id: String, step: Int) { (self.id, self.step) = (id, step) }
+  func perform() async throws -> some IntentResult {
+    #if APP
+      await TimerStore.shared.nextFromLockScreen(id, after: step)
+    #endif
+    return .result()
+  }
+}
+
 struct PauseOrResume: LiveActivityIntent {
   static let title: LocalizedStringResource = "Pause or resume timer"
   static let isDiscoverable = false

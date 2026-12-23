@@ -22,6 +22,8 @@ final class TimerStore {
     var presets: [Preset] = [
       .init(label: "Rice", total: 18 * 60_000), .init(label: "Cookies", total: 12 * 60_000), .init(label: "Steak", total: 8 * 60_000),
     ]
+    /// The lengths a new Pomodoro gets.
+    var pomodoro = Pomodoro()
 
     init() {}
     /// What was saved before a setting existed doesn't have it.
@@ -30,6 +32,7 @@ final class TimerStore {
       sharedByDefault = try from.decode(Bool.self, forKey: .sharedByDefault)
       askFirst = try from.decodeIfPresent(Bool.self, forKey: .askFirst) ?? false
       presets = try from.decode([Preset].self, forKey: .presets)
+      pomodoro = try from.decodeIfPresent(Pomodoro.self, forKey: .pomodoro) ?? Pomodoro()
     }
   }
 
@@ -49,6 +52,8 @@ final class TimerStore {
     var shared, on: Bool?
     var people: [String]?
     var person: String?
+    var pomodoro: Pomodoro?
+    var step: Int?
   }
   private struct Saved: Codable { var snapshot: Snapshot; var waiting: [Op]; var settings: Settings; var settingsWaiting: Bool; var guests: [Guest]? }
   /// A timer that came by a link, from another household or with no account at all.
@@ -104,6 +109,30 @@ final class TimerStore {
   }
 
   func start(_ preset: Preset) { start(label: preset.label, seconds: preset.total / 1000) }
+
+  /// Private unless asked otherwise, whatever other timers are: it is usually for one person.
+  @discardableResult
+  func startPomodoro(shared: Bool = false, people: [String] = []) -> String {
+    let round = settings.pomodoro, id = UUID().uuidString
+    change(Op(
+      op: "start", id: id, label: round.label, total: round.length, endsAt: Date.now.ms + round.length, shared: shared, people: people,
+      pomodoro: round))
+    return id
+  }
+
+  /// Starts a Pomodoro's next round, whether or not this one is over.
+  func next(_ id: String) {
+    guard let round = timer(id)?.pomodoro?.next else { return }
+    change(Op(op: "next", id: id, endsAt: Date.now.ms + round.length, step: round.step))
+  }
+
+  /// The same from the alarm. A push may have set that alarm while this app was closed, so it may be news here.
+  func nextFromLockScreen(_ id: String, after step: Int) async {
+    if timer(id)?.pomodoro?.step != step { await refresh() }
+    // Someone else may have started it first.
+    guard timer(id)?.pomodoro?.step == step else { return }
+    await fromLockScreen { $0.next(id) }
+  }
 
   func pause(_ id: String) {
     guard let t = timer(id), !t.isPaused, !t.isOver() else { return }
@@ -259,7 +288,7 @@ final class TimerStore {
     waiting = local.timers.filter { !$0.isOver() }.flatMap { t -> [Op] in
       let ends = t.endsAt ?? Date.now.addingTimeInterval(t.remaining()).ms
       // The server ignores a start it has seen before, so signing in again is safe.
-      let start = Op(op: "start", id: t.id, label: t.label, total: t.total, endsAt: ends, shared: false)
+      let start = Op(op: "start", id: t.id, label: t.label, total: t.total, endsAt: ends, shared: false, pomodoro: t.pomodoro)
       return t.isPaused ? [start, Op(op: "time", id: t.id, total: t.total, left: t.left)] : [start]
     }
     rebuild()
@@ -301,7 +330,10 @@ final class TimerStore {
   private func refreshAlone() async {
     let old = Date.now.ms - 3_600_000
     if snapshot.timers.contains(where: { ($0.endsAt ?? .infinity) < old }) {
-      snapshot.timers.removeAll { ($0.endsAt ?? .infinity) < old }
+      snapshot.timers = snapshot.timers.compactMap { t in
+        var t = t
+        return (t.endsAt ?? .infinity) >= old || t.waitForNext() ? t : nil
+      }
       rebuild()
       keep()
       matchAlone()
@@ -416,7 +448,8 @@ final class TimerStore {
   private func wish(_ t: HouseTimer) -> AlarmWish {
     .init(
       id: t.id, label: t.label, total: t.total, endsAt: t.endsAt, on: t.rings,
-      others: t.linkFrom == nil && t.people.contains { $0.id != myID && !$0.dismissed }, guest: t.linkFrom != nil)
+      others: t.linkFrom == nil && t.people.contains { $0.id != myID && !$0.dismissed }, guest: t.linkFrom != nil,
+      pomodoro: t.pomodoro)
   }
 
   private func change(_ op: Op) {
@@ -532,13 +565,18 @@ final class TimerStore {
       let people = ([me] + (op.people ?? [])).map { HouseTimer.Person(id: $0, dismissed: false, phones: []) }
       list.append(.init(
         id: op.id, label: op.label ?? "", owner: me, shared: op.shared ?? false, total: op.total ?? 0, endsAt: op.endsAt,
-        rings: true, people: people))
+        rings: true, people: people, pomodoro: op.pomodoro))
       return
     }
     guard let i = list.firstIndex(where: { $0.id == op.id }) else { return }
     func ear(_ id: String) { if !list[i].people.contains(where: { $0.id == id }) { list[i].people.append(.init(id: id, dismissed: false, phones: [])) } }
     switch op.op {
     case "time": (list[i].total, list[i].endsAt, list[i].left) = (op.total ?? list[i].total, op.endsAt, op.left)
+    case "next":
+      guard var round = list[i].pomodoro, let step = op.step else { return }
+      round.step = step
+      list[i].go(to: round, endsAt: op.endsAt)
+      list[i].rings = list[i].people.contains { $0.id == me }
     case "label": list[i].label = op.label ?? ""
     case "share": list[i].shared = op.shared ?? false
     case "push": if let person = op.person { ear(person) }
@@ -548,7 +586,12 @@ final class TimerStore {
       if list[i].rings { ear(me) } else { list[i].people.removeAll { $0.id == me } }
       if !list[i].shared, list[i].people.isEmpty || !list[i].rings { list.remove(at: i) }
     case "dismiss":
-      if list[i].people.allSatisfy({ $0.id == me || $0.dismissed }) { list.remove(at: i) } else { list[i].rings = false }
+      if list[i].people.allSatisfy({ $0.id == me || $0.dismissed }) {
+        if !list[i].waitForNext() { list.remove(at: i) }
+      } else {
+        list[i].rings = false
+        for p in list[i].people.indices where list[i].people[p].id == me { list[i].people[p].dismissed = true }
+      }
     default: list.remove(at: i)
     }
   }
@@ -576,6 +619,13 @@ final class TimerStore {
         offer,
         t("Video games", 20, left: 8.7, owner: "dina", shared: true, rings: false, with: [dina]),
       ])
+      // `-pomodoro 2` adds one in its third round, or with `-ringing` at the end of it.
+      if let step = UserDefaults.standard.string(forKey: "pomodoro").flatMap(Int.init) {
+        var p = t("", 25, left: ringing ? -0.1 : 17.3)
+        p.go(to: Pomodoro(step: step), endsAt: p.endsAt)
+        if ProcessInfo.processInfo.arguments.contains("-ready") { p.go(to: Pomodoro(step: step), endsAt: nil) }
+        snapshot.timers.insert(p, at: 0)
+      }
       if ProcessInfo.processInfo.arguments.contains("-signedout") {
         snapshot.timers = snapshot.timers.filter(\.rings).map { t in
           var t = t

@@ -235,8 +235,8 @@ private struct ConfirmCancel: ViewModifier {
 
   func body(content: Content) -> some View {
     let company = store.company(timer)
-    content.confirmationDialog("Cancel \(timer.title)?", isPresented: $isPresented, titleVisibility: .visible) {
-      Button(company.isEmpty ? "Cancel timer" : "Cancel for everyone", role: .destructive) { store.cancel(timer.id) }
+    content.confirmationDialog(timer.pomodoro == nil ? "Cancel \(timer.title)?" : "End the Pomodoro?", isPresented: $isPresented, titleVisibility: .visible) {
+      Button(timer.pomodoro != nil ? "End Pomodoro" : company.isEmpty ? "Cancel timer" : "Cancel for everyone", role: .destructive) { store.cancel(timer.id) }
       if timer.rings, !company.isEmpty { Button("Only turn off mine") { store.setRings(timer.id, false) } }
       Button("Keep it", role: .cancel) {}
     } message: {

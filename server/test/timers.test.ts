@@ -339,3 +339,74 @@ it('lets the screen at home read one person’s timers with its key, and nothing
   expect(body.timers).toEqual([{ id: mine.id, label: 'Rice', total: mine.total, endsAt: mine.endsAt, left: null }])
   expect((await call('ari', 'GET', '/board')).status).toBe(401)
 })
+
+const pomodoro = { focus: 25 * MIN, short: 5 * MIN, long: 15 * MIN, rounds: 2, step: 0 }
+const startPomodoro = (extra: object = {}) => start({ label: 'Focus, 1 of 2', total: 25 * MIN, endsAt: Date.now() + 25 * MIN, pomodoro, ...extra })
+const only = async () => (await list('ari'))[0]
+
+it('takes a Pomodoro through its rounds, and starts over after the long break', async () => {
+  const t = startPomodoro()
+  await op('ari', t, device.a1)
+  expect((await pushes(1))[0].timer.pomodoro).toEqual(pomodoro)
+  for (const [step, label, m] of [[1, 'Break, 1 of 2', 5], [2, 'Focus, 2 of 2', 25], [3, 'Long break', 15], [0, 'Focus, 1 of 2', 25]] as const) {
+    const endsAt = Date.now() + m * MIN
+    await op('ari', { op: 'next', id: t.id, at: Date.now(), step, endsAt }, device.a1)
+    expect(await only()).toMatchObject({ label, total: m * MIN, endsAt, left: null, rings: true, pomodoro: { step } })
+    const [sent] = await pushes(1)
+    expect(sent).toMatchObject({ to: 'a2', kind: 'on', loud: false, timer: { label, endsAt, pomodoro: { step } } })
+  }
+})
+
+it('leaves the next round ready when a Pomodoro’s ring is stopped, and ends after the long break', async () => {
+  const t = startPomodoro({ people: ['dina'] })
+  await op('ari', t, device.a1)
+  await pushes(2)
+  await op('ari', { op: 'dismiss', id: t.id, endsAt: t.endsAt }, device.a1)
+  // It still rings for Dina, so it hasn't moved on.
+  expect(await only()).toMatchObject({ rings: false, pomodoro: { step: 0 } })
+  await pushes(1)
+  await op('dina', { op: 'dismiss', id: t.id, endsAt: t.endsAt }, device.d1)
+  expect(await only()).toMatchObject({ label: 'Break, 1 of 2', endsAt: null, left: 5 * MIN, rings: true, pomodoro: { step: 1 } })
+  expect((await pushes(2)).map((p) => p.body)).toEqual(['Ready to start, 5 min', 'Ready to start, 5 min'])
+  // The watch tells the server as well as the phone. The second Stop finds it done.
+  await op('dina', { op: 'dismiss', id: t.id, endsAt: t.endsAt })
+  expect((await only()).pomodoro.step).toBe(1)
+
+  const endsAt = Date.now() + 15 * MIN
+  await op('ari', { op: 'next', id: t.id, at: Date.now(), step: 3, endsAt })
+  for (const who of ['ari', 'dina']) await op(who, { op: 'dismiss', id: t.id, endsAt })
+  expect(await list('ari')).toEqual([])
+})
+
+it('keeps a Pomodoro’s place when nobody answers', async () => {
+  const t = startPomodoro({ endsAt: Date.now() + 300 })
+  await op('ari', t, device.a1)
+  await pushes(1)
+  const stub = await box()
+  await new Promise((r) => setTimeout(r, 350))
+  await runDurableObjectAlarm(stub)
+  expect(brief(await pushes(2))).toEqual(['a1 ring!', 'a2 ring!'])
+  await runInDurableObject(stub, (_: unknown, state: DurableObjectState) => { state.storage.sql.exec('UPDATE timers SET endsAt = endsAt - 3600000') })
+  await runDurableObjectAlarm(stub)
+  expect(await only()).toMatchObject({ label: 'Break, 1 of 2', endsAt: null, left: 5 * MIN })
+})
+
+it('catches up with rounds done while a phone had no signal', async () => {
+  const [ago, t] = [Date.now() - 40 * MIN, startPomodoro()]
+  await op('ari', { ...t, at: ago, endsAt: ago + 25 * MIN })
+  await op('ari', { op: 'next', id: t.id, at: ago + 25 * MIN, step: 1, endsAt: ago + 30 * MIN })
+  await op('ari', { op: 'next', id: t.id, at: ago + 30 * MIN, step: 2, endsAt: ago + 55 * MIN })
+  expect(await only()).toMatchObject({ label: 'Focus, 2 of 2', endsAt: ago + 55 * MIN })
+  // One from before that arrives last and changes nothing.
+  await op('ari', { op: 'next', id: t.id, at: ago + 26 * MIN, step: 1, endsAt: ago + 31 * MIN })
+  expect((await only()).pomodoro.step).toBe(2)
+})
+
+it('keeps Pomodoro lengths, even when an older app saves settings', async () => {
+  const lengths = { ...pomodoro, focus: 50 * MIN }
+  await call('ari', 'PUT', '/settings', { sharedByDefault: false, askFirst: false, presets: [], pomodoro: lengths })
+  await call('ari', 'PUT', '/settings', { sharedByDefault: true, askFirst: false, presets: [] })
+  expect((await call('ari', 'GET', '/settings')).body.settings).toMatchObject({ sharedByDefault: true, pomodoro: lengths })
+  for (const bad of [{}, { ...pomodoro, rounds: 0 }, { ...pomodoro, step: 4 }, { ...pomodoro, focus: 0 }])
+    expect((await op('ari', startPomodoro({ pomodoro: bad }))).status).toBe(400)
+})

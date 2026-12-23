@@ -30,6 +30,18 @@ A timer started on the watch rings on the watch (`WristAlarm.swift`), and on the
 
 The server pushes to the complication too (WidgetKit push), which then fetches the timers itself.
 
+## Pomodoro
+
+A Pomodoro is one timer that goes from round to round (`app/Shared/Pomodoro.swift`, `server/src/pomodoro.ts`). Its label is
+the round, like "Focus, 2 of 4", so the watch, the web page and older apps show it without knowing what it is.
+
+- A round never starts by itself. `next` starts one, at the end of the last or before it.
+- Stopping the ring (`dismiss`), or an hour of nobody answering, leaves the next round paused at its full length. After the
+  long break it ends the timer instead.
+- `next` may be about a round that is already over, unlike a normal start, so rounds done with no signal catch up in order.
+
+The server has to be deployed before an app that starts them is released: an older one drops the rounds.
+
 ## Sharing one timer by link
 
 `timers.baderech.app/t/CODE` gives one timer to anyone who opens it, with no account, until the timer ends. The phone

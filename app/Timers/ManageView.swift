@@ -58,6 +58,31 @@ struct ManageView: View {
   }
 
   @ViewBuilder private func own(_ timer: HouseTimer) -> some View {
+    // A Pomodoro is named after its round.
+    if timer.pomodoro == nil { naming(timer) } else if !timer.isOver() {
+      Button("Skip to the next round", systemImage: "forward.end.fill") { store.next(timer.id) }.foregroundStyle(Color.ember)
+    }
+
+    if !store.others.isEmpty { sharing(timer) }
+    if store.isMine(timer), !timer.isOver() { byLink(timer) }
+    if let source = timer.source { LabeledContent("Made in", value: source) }
+
+    Section {
+      if timer.pomodoro == nil, !timer.label.isEmpty, !store.settings.presets.contains(where: { $0.label == timer.label && $0.total == timer.total }) {
+        Button("Save as a preset") {
+          var settings = store.settings
+          settings.presets.append(.init(label: timer.label, total: timer.total))
+          store.save(settings)
+        }
+      }
+      if !showsRing || (timer.pomodoro != nil && timer.isOver()) {
+        CancelButton(timer: timer) { Text(timer.pomodoro == nil ? "Cancel timer" : "End Pomodoro").foregroundStyle(.red) }
+      }
+    }
+    .foregroundStyle(Color.ember)
+  }
+
+  private func naming(_ timer: HouseTimer) -> some View {
     Section {
       TextField("Name", text: $name, prompt: Text("Name")).focused($naming).submitLabel(.done).onSubmit { rename(timer) }
     }
@@ -65,22 +90,6 @@ struct ManageView: View {
     .onDisappear { rename(timer) }
     .onChange(of: naming) { if !naming { rename(timer) } }
     .onChange(of: timer.label) { if !naming { name = timer.label } }
-
-    if !store.others.isEmpty { sharing(timer) }
-    if store.isMine(timer), !timer.isOver() { byLink(timer) }
-    if let source = timer.source { LabeledContent("Made in", value: source) }
-
-    Section {
-      if !timer.label.isEmpty, !store.settings.presets.contains(where: { $0.label == timer.label && $0.total == timer.total }) {
-        Button("Save as a preset") {
-          var settings = store.settings
-          settings.presets.append(.init(label: timer.label, total: timer.total))
-          store.save(settings)
-        }
-      }
-      if !showsRing { CancelButton(timer: timer) { Text("Cancel timer").foregroundStyle(.red) } }
-    }
-    .foregroundStyle(Color.ember)
   }
 
   private func byLink(_ timer: HouseTimer) -> some View {
@@ -109,11 +118,11 @@ struct ManageView: View {
 
   private func controls(_ timer: HouseTimer) -> some View {
     HStack(spacing: 0) {
-      CancelButton(timer: timer) { Text("Cancel") }.buttonStyle(RoundButton(size: 80))
+      CancelButton(timer: timer) { Text(timer.pomodoro == nil ? "Cancel" : "End") }.buttonStyle(RoundButton(size: 80))
       Spacer(minLength: 6)
       HStack(spacing: 8) { nudges(timer) }
       Spacer(minLength: 6)
-      Button(timer.isPaused ? "Resume" : "Pause") { timer.isPaused ? store.resume(timer.id) : store.pause(timer.id) }
+      Button(timer.isReady ? "Start" : timer.isPaused ? "Resume" : "Pause") { timer.isPaused ? store.resume(timer.id) : store.pause(timer.id) }
         .buttonStyle(RoundButton(color: .ember, size: 80))
         .sensoryFeedback(.impact(weight: .medium), trigger: timer.isPaused)
     }
@@ -186,7 +195,7 @@ struct BigRing: View {
               .font(.system(size: size * 0.25, weight: .light)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.4)
               .opacity(timer.isPaused ? 0.55 : 1)
             Group {
-              if over { Text("Time’s up") } else if timer.isPaused { Text("Paused") } else if let end = timer.endDate {
+              if over { Text("Time’s up") } else if timer.isPaused { Text(timer.isReady ? "Ready" : "Paused") } else if let end = timer.endDate {
                 HStack(spacing: 4) {
                   Image(systemName: timer.rings ? "bell.fill" : "bell.slash.fill").imageScale(.small)
                   Text(end, style: .time)

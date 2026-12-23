@@ -21,7 +21,7 @@ struct TimerActivity: Widget {
           Name(meta: context.attributes.metadata)
         }
         Spacer(minLength: 0)
-        if context.attributes.metadata?.guest != true { More(state: context.state, size: 50) }
+        if context.attributes.metadata?.guest != true { More(state: context.state, meta: context.attributes.metadata, size: 50) }
         PauseRing(state: context.state, meta: context.attributes.metadata, size: 58)
       }
       .padding(.horizontal, 18).padding(.vertical, 14)
@@ -37,7 +37,7 @@ struct TimerActivity: Widget {
         }
         DynamicIslandExpandedRegion(.trailing) {
           HStack(spacing: 10) {
-            if context.attributes.metadata?.guest != true { More(state: context.state, size: 46) }
+            if context.attributes.metadata?.guest != true { More(state: context.state, meta: context.attributes.metadata, size: 46) }
             PauseRing(state: context.state, meta: context.attributes.metadata, size: 54)
           }
           .padding(.top, 6).padding(.trailing, 4)
@@ -112,14 +112,27 @@ private struct PauseRing: View {
   }
 }
 
+/// One more minute or, for a Pomodoro, the end of it all and the end of this round.
 private struct More: View {
   var state: AlarmPresentationState
+  var meta: TimerMeta?
   var size: CGFloat
+  private var id: String { state.alarmID.uuidString }
+
   var body: some View {
-    Button(intent: AddMinute(id: state.alarmID.uuidString)) {
-      Text("+1").font(.headline).frame(width: size, height: size).background(.white.opacity(0.14), in: .circle).contentShape(.circle)
+    Group {
+      if let round = meta?.pomodoro {
+        Button(intent: StopForAll(id: id)) { circle(Image(systemName: "xmark")) }.accessibilityLabel("End Pomodoro")
+        Button(intent: NextRound(id: id, step: round.step)) { circle(Image(systemName: "forward.end.fill")) }.accessibilityLabel("Skip to the next round")
+      } else {
+        Button(intent: AddMinute(id: id)) { circle(Text("+1")) }.accessibilityLabel("Add a minute")
+      }
     }
-    .buttonStyle(.plain).accessibilityLabel("Add a minute")
+    .buttonStyle(.plain)
+  }
+
+  private func circle(_ label: some View) -> some View {
+    label.font(.headline).frame(width: size, height: size).background(.white.opacity(0.14), in: .circle).contentShape(.circle)
   }
 }
 

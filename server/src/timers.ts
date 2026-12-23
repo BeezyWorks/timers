@@ -1,6 +1,7 @@
 import type { User } from './auth'
 import { HttpError, type Env } from './env'
 import { householdOf } from './households'
+import type { Pomodoro } from './pomodoro'
 import type { Op } from './timerBox'
 
 const box = (env: Env, household: string) => env.TIMERS.get(env.TIMERS.idFromName(household))
@@ -53,13 +54,16 @@ export async function getSettings(env: Env, user: User) {
 
 export async function putSettings(env: Env, user: User, body: Record<string, unknown>) {
   const presets = Array.isArray(body.presets) ? body.presets.slice(0, 60) : bad()
-  // An app from before this setting doesn't send it, and must not turn it off.
-  const askFirst = body.askFirst === undefined ? (await getSettings(env, user))?.askFirst === true : body.askFirst === true
+  // An app from before a setting doesn't send it, and must not change it.
+  const old = body.askFirst === undefined || body.pomodoro === undefined ? await getSettings(env, user) : null
+  const askFirst = body.askFirst === undefined ? old?.askFirst === true : body.askFirst === true
   const data = {
     sharedByDefault: body.sharedByDefault === true,
     /** Other people's timers ring for this person only after a yes. */
     askFirst,
     presets: presets.map((p) => ({ id: uuid(p?.id), label: label(p?.label), total: total(p?.total) })),
+    /** The lengths a new Pomodoro gets. */
+    pomodoro: body.pomodoro === undefined ? old?.pomodoro : pomodoro(body.pomodoro),
   }
   await env.DB.prepare('INSERT INTO settings VALUES (?1, ?2) ON CONFLICT DO UPDATE SET data = ?2').bind(user.id, JSON.stringify(data)).run()
   return data
@@ -76,6 +80,11 @@ const ms = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0
 const total = (v: unknown) => (ms(v) <= 7 * 86_400_000 ? ms(v) : bad())
 const flag = (v: unknown) => (typeof v === 'boolean' ? v : bad())
 const person = (v: unknown) => (typeof v === 'string' && v && v.length <= 100 ? v : bad())
+const whole = (v: unknown, least: number, most: number) => (Number.isInteger(v) && (v as number) >= least && (v as number) <= most ? (v as number) : bad())
+function pomodoro(v: any): Pomodoro {
+  const rounds = whole(v?.rounds, 1, 12)
+  return { focus: total(v.focus), short: total(v.short), long: total(v.long), rounds, step: whole(v.step, 0, rounds * 2 - 1) }
+}
 
 export function parseOp(b: any): Op {
   const id = uuid(b?.id)
@@ -85,12 +94,14 @@ export function parseOp(b: any): Op {
         op: 'start', id, at: ms(b.at), label: label(b.label), total: total(b.total), endsAt: ms(b.endsAt), shared: flag(b.shared),
         people: b.people === undefined ? [] : Array.isArray(b.people) && b.people.length <= 20 ? b.people.map(person) : bad(),
         source: b.source === undefined ? undefined : label(b.source),
+        pomodoro: b.pomodoro === undefined ? undefined : pomodoro(b.pomodoro),
       }
     case 'time':
       if ((b.endsAt === undefined) === (b.left === undefined)) bad()
       return b.endsAt === undefined
         ? { op: 'time', id, at: ms(b.at), total: total(b.total), left: total(b.left) }
         : { op: 'time', id, at: ms(b.at), total: total(b.total), endsAt: ms(b.endsAt) }
+    case 'next': return { op: 'next', id, at: ms(b.at), step: whole(b.step, 0, 23), endsAt: ms(b.endsAt) }
     case 'label': return { op: 'label', id, label: label(b.label) }
     case 'share': return { op: 'share', id, shared: flag(b.shared) }
     case 'push': return { op: 'push', id, person: person(b.person) }

@@ -11,6 +11,7 @@ struct TimerMeta: AlarmMetadata {
   var late: Double?
   /// Someone else's, by a link: it can only be stopped here.
   var guest: Bool?
+  var pomodoro: Pomodoro?
 }
 
 /// What this phone's alarm for one timer should be.
@@ -26,6 +27,8 @@ struct AlarmWish: Equatable, Sendable {
   var others = false
   /// It came by a link, so there is nothing to change: only Stop.
   var guest = false
+  /// With this the second button starts the next round.
+  var pomodoro: Pomodoro?
 }
 
 /// The only thing that touches AlarmKit. The app and the push extension both use it, at the same time, so every change
@@ -40,6 +43,7 @@ enum AlarmBook {
     var touched: Date
     var others: Bool?
     var quiet: Bool?
+    var pomodoro: Pomodoro?
     /// The end time the watch has said it will ring for. If the timer moves, this no longer matches and the phone rings on time.
     var watch: Double?
     /// The alarm was set for later than the end, for the watch's sake.
@@ -116,7 +120,7 @@ enum AlarmBook {
     let quiet = vibrateOnly
     book[wish.id] = Entry(
       endsAt: wish.endsAt, label: wish.label, seq: seq ?? old?.seq ?? 0, touched: .now, others: wish.others, quiet: quiet,
-      watch: old?.watch)
+      pomodoro: wish.pomodoro, watch: old?.watch)
     let late = book[wish.id]?.watchRings ?? false
     book[wish.id]?.late = late
 
@@ -127,12 +131,14 @@ enum AlarmBook {
     guard let endsAt = wish.endsAt else {
       // A guest can't resume it, so there is nothing to show until it runs again.
       if wish.guest, let current { remove(current); return true }
+      // An alarm for an earlier round has the wrong name and time. The new one is set when it starts.
+      if let current, let old, old.pomodoro != wish.pomodoro { remove(current); return true }
       // Paused. If it never ran here there is nothing to pause.
       if let current, current.state == .countdown { try AlarmManager.shared.pause(id: uuid) }
       else if let current, current.state != .paused { remove(current) }
       return true
     }
-    let same = old?.label == wish.label && old?.others == wish.others && old?.quiet == quiet && (old?.late ?? false) == late
+    let same = old?.label == wish.label && old?.others == wish.others && old?.quiet == quiet && old?.pomodoro == wish.pomodoro && (old?.late ?? false) == late
     if let current, current.state != .paused, let was = old?.endsAt, abs(was - endsAt) < 500, same { return true }
     var left = (endsAt + (late ? headStart : 0) - Date.now.ms) / 1000
     // The watch gave it back just as it ended: ring now, not at the later time.
@@ -149,21 +155,26 @@ enum AlarmBook {
   }
 
   private static func schedule(_ id: UUID, _ wish: AlarmWish, left: TimeInterval, quiet: Bool, late: Bool) async throws {
+    let more: AlarmButton =
+      if let round = wish.pomodoro {
+        .init(text: "\(round.startNext)", textColor: .white, systemImageName: "play.fill")
+      } else if wish.others {
+        .init(text: "Stop all", textColor: .white, systemImageName: "stop.fill")
+      } else { .init(text: "+1 min", textColor: .white, systemImageName: "plus") }
     let title: LocalizedStringResource = "\(wish.label.isEmpty ? "Timer" : wish.label)"
     let attributes = AlarmAttributes(
       presentation: AlarmPresentation(
         alert: .init(
-          title: title, secondaryButton: wish.guest ? nil : wish.others
-            ? .init(text: "Stop all", textColor: .white, systemImageName: "stop.fill")
-            : .init(text: "+1 min", textColor: .white, systemImageName: "plus"),
+          title: title, secondaryButton: wish.guest ? nil : more,
           secondaryButtonBehavior: wish.guest ? nil : .custom),
         countdown: .init(title: title, pauseButton: wish.guest ? nil : .init(text: "Pause", textColor: .orange, systemImageName: "pause.fill")),
         paused: .init(title: title, resumeButton: .init(text: "Resume", textColor: .orange, systemImageName: "play.fill"))),
-      metadata: TimerMeta(label: wish.label, total: wish.total, late: late ? headStart / 1000 : nil, guest: wish.guest),
+      metadata: TimerMeta(label: wish.label, total: wish.total, late: late ? headStart / 1000 : nil, guest: wish.guest, pomodoro: wish.pomodoro),
       tintColor: .orange)
     let stop = DismissTimer(id: wish.id)
-    let more: any LiveActivityIntent = wish.others ? StopForAll(id: wish.id) : AddMinute(id: wish.id)
-    let second = wish.guest ? nil : more
+    let act: any LiveActivityIntent =
+      if let round = wish.pomodoro { NextRound(id: wish.id, step: round.step) } else if wish.others { StopForAll(id: wish.id) } else { AddMinute(id: wish.id) }
+    let second = wish.guest ? nil : act
     let sound: AlertConfiguration.AlertSound = quiet ? .named(silence) : .default
     do {
       _ = try await AlarmManager.shared.schedule(

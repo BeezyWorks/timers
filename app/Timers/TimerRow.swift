@@ -32,8 +32,7 @@ struct TimerRow: View {
 
       HStack(spacing: 12) {
         if timer.linkFrom == nil {
-          Button("+1") { store.add(60, to: timer.id) }.buttonStyle(RoundButton(size: 50))
-            .accessibilityLabel("Add a minute to \(timer.title)")
+          MinuteOrSkip(timer: timer, size: 50)
           PauseRing(timer: timer, size: 60)
         } else { Ticking(timer: timer) { now in Ring(timer: timer, now: now, width: 4) }.frame(width: 60, height: 60) }
       }
@@ -51,12 +50,28 @@ struct TimerRow: View {
 extension HouseTimer {
   @MainActor func spoken(_ store: TimerStore) -> String {
     var parts = [title, isOver() ? "time’s up" : Length.spoken(remaining()) + " left"]
-    if isPaused { parts.append("paused") }
+    if isPaused { parts.append(isReady ? "ready to start" : "paused") }
     let company = store.company(self)
     if !company.isEmpty { parts.append("also for \(store.names(company))") }
     if shared { parts.append("shown to the household") }
     if let from = linkFrom ?? source { parts.append("from \(from)") }
     return parts.joined(separator: ", ")
+  }
+}
+
+/// One more minute or, for a Pomodoro, on to the next round.
+struct MinuteOrSkip: View {
+  @Environment(TimerStore.self) private var store
+  var timer: HouseTimer
+  var size: CGFloat
+
+  var body: some View {
+    if timer.pomodoro == nil {
+      Button("+1") { store.add(60, to: timer.id) }.buttonStyle(RoundButton(size: size)).accessibilityLabel("Add a minute to \(timer.title)")
+    } else {
+      Button { store.next(timer.id) } label: { Image(systemName: "forward.end.fill") }.buttonStyle(RoundButton(size: size))
+        .accessibilityLabel("Skip \(timer.title)")
+    }
   }
 }
 
@@ -76,7 +91,7 @@ struct PauseRing: View {
         .frame(width: size, height: size).contentShape(.circle)
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(timer.isPaused ? "Resume \(timer.title)" : "Pause \(timer.title)")
+    .accessibilityLabel(timer.isReady ? "Start \(timer.title)" : timer.isPaused ? "Resume \(timer.title)" : "Pause \(timer.title)")
     .sensoryFeedback(.impact(weight: .medium), trigger: timer.isPaused)
   }
 }
@@ -89,7 +104,7 @@ private struct Caption: View {
     HStack(spacing: 7) {
       Text(timer.title).lineLimit(1)
       Company(timer: timer).fixedSize()
-      if timer.isPaused { Text("paused").foregroundStyle(.secondary).fixedSize() }
+      if timer.isPaused { Text(timer.isReady ? "ready" : "paused").foregroundStyle(.secondary).fixedSize() }
       if let source = timer.linkFrom ?? timer.source { Text("from \(source)").foregroundStyle(.secondary).lineLimit(1) }
       if timer.shared { Image(systemName: "eye").foregroundStyle(.secondary).imageScale(.small) }
     }
@@ -178,10 +193,28 @@ struct StopButtons: View {
   /// On the orange card the colours turn over.
   var onOrange = false
 
-  var body: some View {
+  var body: some View { if let round = timer.pomodoro { rounds(round) } else { plain } }
+
+  /// Stopping a Pomodoro's ring leaves the next round ready, so it can wait.
+  private func rounds(_ round: Pomodoro) -> some View {
+    let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+    return VStack(spacing: 6) {
+      layout {
+        Button(round.startNext) { store.next(timer.id) }.buttonStyle(onOrange ? WideButton(fill: .init(.black), text: .alarm) : .main)
+        Button("Stop") { store.dismiss(timer.id) }
+          .buttonStyle(onOrange ? WideButton(fill: .init(.black.opacity(0.13)), text: .black) : .quiet)
+          .frame(maxWidth: type.isAccessibilitySize ? nil : 130)
+          .accessibilityHint(round.isLast ? "Ends the Pomodoro" : "The next round waits until you start it")
+      }
+      more.font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect).buttonStyle(.plain)
+    }
+    .padding(.bottom, onOrange ? -12 : 0)
+  }
+
+  private var plain: some View {
     let alone = store.company(timer).isEmpty
     let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-    VStack(spacing: 6) {
+    return VStack(spacing: 6) {
       layout {
         Button(alone ? "Stop" : "Stop mine") { store.dismiss(timer.id) }
           .buttonStyle(onOrange ? WideButton(fill: .init(.black), text: .alarm) : .main)
@@ -266,9 +299,10 @@ struct TimerMenu: View {
   }
 
   @ViewBuilder private var all: some View {
-    Button(timer.isPaused ? "Resume" : "Pause", systemImage: timer.isPaused ? "play" : "pause") {
+    Button(timer.isReady ? "Start" : timer.isPaused ? "Resume" : "Pause", systemImage: timer.isPaused ? "play" : "pause") {
       timer.isPaused ? store.resume(timer.id) : store.pause(timer.id)
     }
+    if timer.pomodoro != nil { Button("Skip to the next round", systemImage: "forward.end") { store.next(timer.id) } }
     Button("Add 1 minute", systemImage: "plus") { store.add(60, to: timer.id) }
     Button("Add 5 minutes", systemImage: "plus") { store.add(300, to: timer.id) }
     Section {
@@ -277,8 +311,8 @@ struct TimerMenu: View {
       }
     }
     Section {
-      Button(store.others.isEmpty ? "Name and more" : "Name, people and more", systemImage: "slider.horizontal.3", action: open)
-      Button("Cancel timer", systemImage: "xmark", role: .destructive, action: cancel)
+      Button(timer.pomodoro != nil ? "Open" : store.others.isEmpty ? "Name and more" : "Name, people and more", systemImage: "slider.horizontal.3", action: open)
+      Button(timer.pomodoro == nil ? "Cancel timer" : "End Pomodoro", systemImage: "xmark", role: .destructive, action: cancel)
     }
   }
 }

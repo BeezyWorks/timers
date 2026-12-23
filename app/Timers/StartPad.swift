@@ -18,7 +18,7 @@ struct StartPad: View {
         ScrollView(.horizontal) { HStack(spacing: 10) { presets; times(size: 52) }.padding(.horizontal, 16) }
       } else {
         VStack(alignment: .leading, spacing: 12) {
-          if !store.settings.presets.isEmpty { ScrollView(.horizontal) { HStack(spacing: 8) { presets }.padding(.horizontal, 16) } }
+          ScrollView(.horizontal) { HStack(spacing: 8) { presets }.padding(.horizontal, 16) }
           ScrollView(.horizontal) { HStack(spacing: 10) { times(size: 66) }.padding(.horizontal, 16) }
         }
       }
@@ -50,6 +50,16 @@ struct StartPad: View {
           .contextMenu { StartMenu(label: p.label, seconds: p.total / 1000) }
           Divider()
         }
+        Button(action: startPomodoro) {
+          HStack {
+            Text("Pomodoro").frame(maxWidth: .infinity, alignment: .leading)
+            Text(store.settings.pomodoro.lengths).foregroundStyle(Color.ember).monospacedDigit()
+          }
+          .font(.title3).frame(minHeight: 54).contentShape(.rect)
+        }
+        .accessibilityHint("Starts it")
+        .contextMenu { PomodoroMenu() }
+        Divider()
         Button(action: edit) { Text("Edit presets").foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).contentShape(.rect) }
       }
       .buttonStyle(.plain)
@@ -57,21 +67,29 @@ struct StartPad: View {
     .frame(maxWidth: 320)
   }
 
-  private var presets: some View {
+  @ViewBuilder private var presets: some View {
     ForEach(store.settings.presets) { p in
-      Button { start(p) } label: {
-        HStack(spacing: 7) {
-          Text(p.label).fontWeight(.medium).lineLimit(1).frame(maxWidth: 180).fixedSize()
-          Text(Length.short(p.total / 1000)).foregroundStyle(.secondary).monospacedDigit()
-        }
-        .padding(.horizontal, 17).frame(minHeight: 46).background(.primary.opacity(0.11), in: .capsule).contentShape(.capsule)
-      }
+      Button { start(p) } label: { chip(p.label, Length.short(p.total / 1000)) }
       .buttonStyle(.plain).accessibilityHint("Starts it")
       .contextMenu {
         StartMenu(label: p.label, seconds: p.total / 1000)
         Button("Edit presets", systemImage: "pencil", action: edit)
       }
     }
+    Button(action: startPomodoro) { chip("Pomodoro", store.settings.pomodoro.lengths) }
+      .buttonStyle(.plain).accessibilityHint("Starts it")
+      .contextMenu {
+        PomodoroMenu()
+        Button("Change lengths", systemImage: "pencil", action: edit)
+      }
+  }
+
+  private func chip(_ name: String, _ length: String) -> some View {
+    HStack(spacing: 7) {
+      Text(name).fontWeight(.medium).lineLimit(1).frame(maxWidth: 180).fixedSize()
+      Text(length).foregroundStyle(.secondary).monospacedDigit()
+    }
+    .padding(.horizontal, 17).frame(minHeight: 46).background(.primary.opacity(0.11), in: .capsule).contentShape(.capsule)
   }
 
   private func times(size: CGFloat) -> some View {
@@ -80,6 +98,7 @@ struct StartPad: View {
 
   private func start(_ p: TimerStore.Preset) { began(store.start(label: p.label, seconds: p.total / 1000)) }
   private func start(_ minutes: Int) { began(store.start(seconds: Double(minutes) * 60)) }
+  private func startPomodoro() { began(store.startPomodoro()) }
   private func began(_ id: String?) { if id != nil { started += 1 } }
 }
 
@@ -112,6 +131,18 @@ private struct TimeButton: View {
       configuration.label.scaleEffect(configuration.isPressed ? 0.93 : 1).opacity(configuration.isPressed ? 0.7 : 1)
         .animation(.snappy(duration: 0.15), value: configuration.isPressed)
     }
+  }
+}
+
+/// A long press on Pomodoro. It starts private, so this is how to share one.
+private struct PomodoroMenu: View {
+  @Environment(TimerStore.self) private var store
+
+  var body: some View {
+    ForEach(store.others) { p in
+      Button("Start and push to \(p.name)", systemImage: "arrow.up.forward") { store.startPomodoro(people: [p.id]) }
+    }
+    if !store.others.isEmpty { Button("Start and show the household", systemImage: "eye") { store.startPomodoro(shared: true) } }
   }
 }
 
