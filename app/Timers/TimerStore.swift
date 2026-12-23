@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UserNotifications
 
 /// The timers, and everything a person can do to them. Changes show and set alarms at once, then go to the server in order;
 /// with no signal they wait here. Signed out, everything stays on this phone and there is no server.
@@ -48,6 +49,8 @@ final class TimerStore {
   /// Changes are waiting for a signal.
   private(set) var isOffline = false
   private(set) var alarmsAllowed = true
+  /// Without this iOS never starts `PushService`, so a change made elsewhere can't set or stop an alarm here.
+  private(set) var pushesAllowed = true
 
   var isSignedIn: Bool { Account.shared.token != nil }
   /// Running, paused or ringing for me.
@@ -153,6 +156,9 @@ final class TimerStore {
   func keepFresh() async {
     guard !demo else { return }
     alarmsAllowed = await AlarmBook.authorize()
+    if isSignedIn {
+      pushesAllowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+    }
     // In case the app was closed before an alarm was set.
     if !isSignedIn { matchAlone() }
     if !settingsWaiting, let token = Account.shared.token {

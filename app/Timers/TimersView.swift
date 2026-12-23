@@ -146,12 +146,21 @@ struct Notices: View {
         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
       }
     }
+    if (store.isSignedIn && !store.pushesAllowed) || Self.pretend("pushes") {
+      Notice(
+        symbol: "bell.badge.slash.fill",
+        text: "Notifications are off, so timers started or stopped elsewhere may not start or stop on this \(UIDevice.current.model).",
+        action: "Open Settings"
+      ) {
+        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+      }
+    }
     if store.isOffline || Self.pretend("offline") {
       Notice(symbol: "wifi.slash", text: "No signal. Timers still ring here. Others will get your changes once you’re back.")
     }
   }
 
-  /// For screenshots: `-notice offline`, `alarms` or `all`.
+  /// For screenshots: `-notice offline`, `alarms`, `pushes` or `all`.
   private static func pretend(_ notice: String) -> Bool {
     #if DEBUG
       [notice, "all"].contains(UserDefaults.standard.string(forKey: "notice"))
