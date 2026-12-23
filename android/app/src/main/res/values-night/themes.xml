@@ -1,0 +1,4 @@
+<resources>
+  <color name="ground">#11100F</color>
+  <style name="Theme.Timers" parent="android:Theme.Material.NoActionBar" />
+</resources>
