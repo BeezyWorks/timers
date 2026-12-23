@@ -141,7 +141,8 @@ final class WristAlarm: NSObject {
     ringing = true
     log.notice("ringing")
     // Even off the wrist: watchOS complains to the person about an alarm that never rings.
-    session.notifyUser(hapticType: .notification) { @Sendable _ in 2 }
+    // Every second, to be hard to miss: Apple keeps the stronger buzz of its own alarms to itself.
+    session.notifyUser(hapticType: .notification) { @Sendable _ in 1 }
     // Someone may stop it on the phone.
     while mine(), let plan {
       try? await Task.sleep(for: .seconds(1))
