@@ -25,7 +25,7 @@ the version is tagged, and the Mac mini builds that tag and uploads it to TestFl
 and show up in Ship Watch and as `ship/ios` statuses on the commit. By hand, on the mini: `scripts/ship-gui.sh vX.Y.Z`.
 The Worker and the web page are not part of this; `pnpm deploy:prod` in `server/` deploys them.
 
-Still to come: Control Center, iPhone widgets, Tavshil, and the frame. Deleting an account here erases what this server
+Still to come: Control Center, iPhone widgets, and the frame. Deleting an account here erases what this server
 keeps. Deleting it from another Baderech app doesn't reach this server yet: the accounts Worker only tells Tavshil.
 
 App Store links: `https://timers.baderech.app/privacy` for the policy and `/about` for support (`web/*.html`).
@@ -50,8 +50,12 @@ push set the alarm in about a second, and another stopped it while it rang.
 
 ## Other apps
 
-One server, on Cloudflare; no self-hosting for now. Tavshil will create, change and cancel timers as the signed-in
+One server, on Cloudflare; no self-hosting for now. Tavshil creates, changes and cancels timers as the signed-in
 person; each is a normal timer they can push or share. When both apps are on a phone, only Timers rings.
+
+Tavshil's Worker calls `TavshilTimers` (`server/src/tavshil.ts`) over a service binding, which nothing else can reach.
+It sees only timers made in Tavshil, and only for people with this app on a phone. Its binding names that class, so
+deploy this Worker first. Tavshil goes quiet on a phone once this app there says it has set the alarm.
 
 ## Layout
 

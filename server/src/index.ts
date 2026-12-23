@@ -4,6 +4,7 @@ import * as households from './households'
 import { joinPage } from './joinPage'
 import * as timers from './timers'
 
+export { TavshilTimers } from './tavshil'
 export { TimerBox } from './timerBox'
 
 async function api(request: Request, env: Env, path: string): Promise<unknown> {

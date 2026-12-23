@@ -1,5 +1,7 @@
-import { applyD1Migrations, env, runDurableObjectAlarm, runInDurableObject, SELF } from 'cloudflare:test'
+import { applyD1Migrations, createExecutionContext, env, runDurableObjectAlarm, runInDurableObject, SELF } from 'cloudflare:test'
 import { beforeEach, expect, it, vi } from 'vitest'
+
+import { TavshilTimers } from '../src'
 
 const e = env as any
 const db = e.DB as D1Database
@@ -258,4 +260,51 @@ it('deletes nothing if accounts wants a newer sign-in', async () => {
   await call('eve', 'PUT', '/settings', { presets: [] })
   expect((await call('eve', 'DELETE', '/me')).body.error).toBe('sign_in_again')
   expect((await call('eve', 'GET', '/settings')).body.settings).not.toBe(null)
+})
+
+// Tavshil's way in
+
+const tavshil = () => new TavshilTimers(createExecutionContext(), e)
+
+it('says no to someone without the app on a phone, and keeps nothing about them', async () => {
+  expect(await tavshil().list('gil')).toBe(null)
+  expect(await tavshil().act('gil', start())).toBe(null)
+  expect((await e.DB.prepare(`SELECT * FROM members WHERE user_id = 'gil'`).all()).results).toEqual([])
+  await call('gil', 'GET', '/me')
+  expect(await tavshil().list('gil')).toBe(null)
+})
+
+it('starts a normal timer that says where it is from, and hears when the phone has set it', async () => {
+  const t = start()
+  expect(await tavshil().act('ari', t)).toMatchObject({ timers: [{ id: t.id, rings: true, endsAt: t.endsAt }] })
+  expect((await call('ari', 'GET', '/timers')).body.timers).toMatchObject([{ id: t.id, source: 'Tavshil', shared: false, owner: 'ari' }])
+  const [first] = await pushes(2)
+  expect((await tavshil().list('ari'))!.timers[0].phones).toEqual([{ name: 'a1', isSet: false }, { name: 'a2', isSet: false }])
+  await SELF.fetch(`https://timers.test/v1/receipts/${first.timer.receipt}`, { method: 'POST' })
+  expect((await tavshil().list('ari'))!.timers[0].phones).toEqual([{ name: 'a1', isSet: true }, { name: 'a2', isSet: false }])
+})
+
+it('shares by default only if the person chose to, whatever Tavshil sends', async () => {
+  await tavshil().act('ari', start({ shared: true, source: 'Else', people: ['dina'] }))
+  expect((await call('ari', 'GET', '/timers')).body.timers).toMatchObject([{ shared: false, source: 'Tavshil' }])
+  await call('ari', 'PUT', '/settings', { presets: [], sharedByDefault: true })
+  const t = start()
+  await tavshil().act('ari', t)
+  expect((await call('ari', 'GET', '/timers')).body.timers.find((x: any) => x.id === t.id).shared).toBe(true)
+})
+
+it('pauses and cancels its own timers, and can’t see or touch others', async () => {
+  const [mine, other] = [start(), start({ shared: false })]
+  await call('ari', 'POST', '/timers', other)
+  await tavshil().act('ari', mine)
+  expect(await tavshil().act('ari', { op: 'time', id: mine.id, at: Date.now(), total: mine.total, left: 5 * MIN }))
+    .toMatchObject({ timers: [{ id: mine.id, endsAt: null, left: 5 * MIN }] })
+  expect((await tavshil().act('ari', { op: 'cancel', id: other.id })) as any).toMatchObject({ timers: [{ id: mine.id }] })
+  expect(await tavshil().act('ari', { op: 'cancel', id: mine.id })).toMatchObject({ timers: [] })
+  expect((await call('ari', 'GET', '/timers')).body.timers.map((x: any) => x.id)).toEqual([other.id])
+})
+
+it('hands back a refusal instead of throwing', async () => {
+  expect(await tavshil().act('ari', start({ endsAt: Date.now() - 1000 }))).toMatchObject({ refused: 'over' })
+  expect(await tavshil().act('ari', { ...start(), id: 'x' })).toMatchObject({ refused: 'bad_request' })
 })
