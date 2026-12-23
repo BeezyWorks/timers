@@ -147,7 +147,7 @@ build() {
   echo "[PREPARE_ARTIFACTS] signing for the App Store"
   xcodebuild -quiet -exportArchive -archivePath "$WORKTREE/Timers.xcarchive" -exportPath "$WORKTREE/export" \
     -exportOptionsPlist "$WORKTREE/scripts/export-options.plist" "${AUTH[@]}" || return 1
-  mv "$WORKTREE/export/Timers.ipa" "$IPA"
+  mv "$WORKTREE"/export/*.ipa "$IPA"
 }
 
 echo "[ios] ==> [ios] building (production)"
