@@ -2,8 +2,10 @@ import { DurableObject } from 'cloudflare:workers'
 
 import { push } from './apns'
 import type { User } from './auth'
+import { describe } from './describe'
 import type { Env } from './env'
 import { pushAndroid } from './fcm'
+import { callHook, RETRIES, type HookEvent } from './hooks'
 import { isLast, labelOf, lengthOf, nextOf, type Pomodoro } from './pomodoro'
 
 const MINUTE = 60_000
@@ -30,7 +32,11 @@ type Row = {
   source: string | null
   /** A `Pomodoro` as JSON, if it is one. */
   pomodoro: string | null
+  /** An address to call about this timer. */
+  hook: string | null
 }
+/** A call to a webhook that hasn't been answered yet. `hookId` is null for a timer's own address. */
+type Call = { id: string; userId: string; hookId: string | null; url: string; body: string; tries: number; nextAt: number }
 const pomodoroOf = (t: Row): Pomodoro | null => (t.pomodoro ? JSON.parse(t.pomodoro) : null)
 /** Someone the timer rings for. */
 type Ear = { timerId: string; userId: string; dismissed: number }
@@ -42,7 +48,7 @@ type Phone = { id: string; userId: string; name: string; platform: string; token
 
 /** What a phone or web page can ask for. Times are epoch ms. `at` is when the person did it, which may be before now. */
 export type Op =
-  | { op: 'start'; id: string; at: number; label: string; total: number; endsAt: number; shared: boolean; people?: string[]; source?: string; pomodoro?: Pomodoro }
+  | { op: 'start'; id: string; at: number; label: string; total: number; endsAt: number; shared: boolean; people?: string[]; source?: string; pomodoro?: Pomodoro; hook?: string }
   /** Starts round `step` of a Pomodoro. */
   | { op: 'next'; id: string; at: number; step: number; endsAt: number }
   | { op: 'time'; id: string; at: number; total: number; endsAt?: number; left?: number }
@@ -72,11 +78,15 @@ export class TimerBox extends DurableObject<Env> {
         name TEXT NOT NULL, seq INTEGER NOT NULL, isSet INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS guests (timerId TEXT NOT NULL, id TEXT NOT NULL, token TEXT, clip INTEGER NOT NULL, PRIMARY KEY (timerId, id));
       CREATE TABLE IF NOT EXISTS ended (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, userId TEXT NOT NULL, hookId TEXT, url TEXT NOT NULL, body TEXT NOT NULL,
+        tries INTEGER NOT NULL DEFAULT 0, nextAt INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS counter (one INTEGER PRIMARY KEY CHECK (one = 1), seq INTEGER NOT NULL);
       INSERT OR IGNORE INTO counter VALUES (1, 0);
     `)
     if (!this.sql.exec("SELECT 1 FROM pragma_table_info('timers') WHERE name = 'pomodoro'").toArray().length)
       this.sql.exec('ALTER TABLE timers ADD COLUMN pomodoro TEXT')
+    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('timers') WHERE name = 'hook'").toArray().length)
+      this.sql.exec('ALTER TABLE timers ADD COLUMN hook TEXT')
     if (!this.sql.exec("SELECT 1 FROM pragma_table_info('guests') WHERE name = 'android'").toArray().length)
       this.sql.exec('ALTER TABLE guests ADD COLUMN android INTEGER NOT NULL DEFAULT 0')
   }
@@ -136,11 +146,12 @@ export class TimerBox extends DurableObject<Env> {
       if (op.endsAt - now > LONGEST) return refuse('long', 'Timers can be up to a week long.')
       const people = await this.members(user.id, op.people ?? [])
       if (!people) return refuse('person', 'That person isn’t in your household.')
-      this.sql.exec('INSERT INTO timers (id, label, owner, shared, total, endsAt, rang, changedAt, source, pomodoro) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      this.sql.exec('INSERT INTO timers (id, label, owner, shared, total, endsAt, rang, changedAt, source, pomodoro, hook) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
         op.id, op.label, user.id, op.shared ? 1 : 0, op.total, op.endsAt, op.endsAt <= now ? 1 : 0, Math.min(op.at, now),
-        op.source ?? null, op.pomodoro ? JSON.stringify(op.pomodoro) : null)
+        op.source ?? null, op.pomodoro ? JSON.stringify(op.pomodoro) : null, op.hook ?? null)
       for (const p of new Set([user.id, ...people.ring])) this.sql.exec('INSERT INTO ears (timerId, userId) VALUES (?,?)', op.id, p)
       for (const p of people.ask) this.sql.exec('INSERT INTO offers VALUES (?,?,?)', op.id, p, user.id)
+      this.report('started', this.timer(op.id)!, user)
       await this.changed(op.id, user, fromDevice, people.ring)
       this.offer(op.id, user, people.ask)
       return { ok: true }
@@ -164,6 +175,8 @@ export class TimerBox extends DurableObject<Env> {
         this.sql.exec('UPDATE timers SET total = ?, endsAt = ?, left = ?, rang = 0, changedAt = ? WHERE id = ?',
           op.total, op.endsAt ?? null, op.endsAt === undefined ? op.left! : null, at, t.id)
         this.sql.exec('UPDATE ears SET dismissed = 0 WHERE timerId = ?', t.id)
+        // A Pomodoro's next round waits at its full length, and letting it run is how some apps start it.
+        this.report(t.pomodoro && t.left === t.total && op.endsAt !== undefined ? 'started' : 'changed', this.timer(t.id)!, user)
         break
       }
       case 'next': {
@@ -173,10 +186,12 @@ export class TimerBox extends DurableObject<Env> {
         if (op.endsAt - now > LONGEST) return refuse('long', 'Timers can be up to a week long.')
         // A round that came and went with no signal is not refused, since the ones after it are on their way.
         this.goTo(t, { ...p, step: op.step }, op.endsAt, at)
+        this.report('started', this.timer(t.id)!, user)
         break
       }
       case 'label':
         this.sql.exec('UPDATE timers SET label = ? WHERE id = ?', op.label, t.id)
+        this.report('changed', this.timer(t.id)!, user)
         break
       case 'share':
         if (t.owner !== user.id) return refuse('owner', 'Only the person who started it can change that.')
@@ -290,6 +305,9 @@ export class TimerBox extends DurableObject<Env> {
 
   /** Someone deleted their account: their own timers end for everyone. */
   async erasePerson(user: User) {
+    // Nothing more is said about them, even to their own scripts.
+    this.sql.exec('UPDATE timers SET hook = NULL WHERE owner = ?', user.id)
+    this.sql.exec('DELETE FROM calls WHERE userId = ?', user.id)
     for (const t of this.sql.exec<Row>('SELECT * FROM timers WHERE owner = ?', user.id).toArray())
       await this.end(t, user, null, this.ears(t.id).map((e) => e.userId))
     await this.removePerson(user)
@@ -300,6 +318,7 @@ export class TimerBox extends DurableObject<Env> {
     for (const t of this.sql.exec<Row>('SELECT * FROM timers WHERE endsAt <= ?', now + 100).toArray()) {
       if (!t.rang) {
         this.sql.exec('UPDATE timers SET rang = 1 WHERE id = ?', t.id)
+        this.report('rang', t, null)
         this.ctx.waitUntil(this.tell(t, this.ears(t.id).filter((e) => !e.dismissed).map((e) => e.userId), null, 'ring', 'Time’s up'))
         this.ctx.waitUntil(this.tellGuests(t, this.guests(t.id), 'ring', 'Time’s up'))
         const late = this.offers(t.id).map((o) => o.userId)
@@ -312,6 +331,7 @@ export class TimerBox extends DurableObject<Env> {
         if (!(await this.waitForNext(t, null, null))) await this.end(t, null, null, this.ears(t.id).map((e) => e.userId))
       }
     }
+    for (const c of this.sql.exec<Call>('SELECT * FROM calls WHERE nextAt <= ?', now + 100).toArray()) this.ctx.waitUntil(this.call(c))
     this.sql.exec('DELETE FROM ended WHERE at <= ?', now - 24 * 60 * MINUTE)
     this.sql.exec('DELETE FROM guests WHERE timerId NOT IN (SELECT id FROM timers UNION SELECT id FROM ended)')
     await this.schedule()
@@ -325,9 +345,52 @@ export class TimerBox extends DurableObject<Env> {
     const { at: clear } = this.sql
       .exec<{ at: number | null }>(`SELECT MIN(at) + ${24 * 60 * MINUTE} AS at FROM ended WHERE id IN (SELECT timerId FROM guests)`)
       .one()
-    const at = next === null || clear === null ? (next ?? clear) : Math.min(next, clear)
-    if (at === null) await this.ctx.storage.deleteAlarm()
-    else await this.ctx.storage.setAlarm(at)
+    const { at: retry } = this.sql.exec<{ at: number | null }>('SELECT MIN(nextAt) AS at FROM calls').one()
+    const times = [next, clear, retry].filter((at) => at !== null)
+    if (times.length) await this.ctx.storage.setAlarm(Math.min(...times))
+    else await this.ctx.storage.deleteAlarm()
+  }
+
+  /** Calls the timer's own webhook, and those of everyone it rings for. `t` is the timer as the event is about it. */
+  private report(event: HookEvent, t: Row, by: User | null) {
+    const now = Date.now()
+    const people = [...new Set([t.owner, ...this.ears(t.id).map((e) => e.userId)])]
+    const timer = describe({ ...t, pomodoro: pomodoroOf(t) }, now)
+    const ended = event === 'stopped' || event === 'cancelled'
+    const body = JSON.stringify({
+      event, at: new Date(now).toISOString(), by: by?.name ?? null,
+      timer: { ...timer, state: ended ? 'over' : event === 'rang' ? 'ringing' : timer.state, ...(ended || event === 'rang' ? { secondsLeft: 0 } : {}) },
+    })
+    this.ctx.waitUntil((async () => {
+      const { results } = await this.env.DB.prepare(`SELECT id AS hookId, user_id AS userId, url FROM hooks WHERE user_id IN (${people.map(() => '?').join(',')})`)
+        .bind(...people).all<{ hookId: string | null; userId: string; url: string }>()
+      if (t.hook) results.push({ hookId: null, userId: t.owner, url: t.hook })
+      await Promise.all(results.map((r) => {
+        const c: Call = { ...r, id: crypto.randomUUID(), body, tries: 0, nextAt: now }
+        this.sql.exec('INSERT INTO calls (id, userId, hookId, url, body, nextAt) VALUES (?,?,?,?,?,?)', c.id, c.userId, c.hookId, c.url, c.body, c.nextAt)
+        return this.call(c)
+      }))
+    })())
+  }
+
+  /** What to say when a timer is ended. Someone can stop a ring before this object has woken up to say that it rang. */
+  private reportEnd(t: Row, by: User | null) {
+    const rang = t.rang || (t.endsAt !== null && t.endsAt <= Date.now() + CLOCK_SKEW)
+    if (rang && !t.rang) this.report('rang', t, null)
+    this.report(rang ? 'stopped' : 'cancelled', t, by)
+  }
+
+  /** One try. If this object is shut down halfway, the alarm tries again. */
+  private async call(c: Call) {
+    this.sql.exec('UPDATE calls SET nextAt = ? WHERE id = ?', Date.now() + 30_000, c.id)
+    await this.schedule()
+    const status = await callHook(this.env, c.userId, c.url, c.id, c.body)
+    const answered = c.hookId === null || (await this.env.DB.prepare('UPDATE hooks SET last_at = ?, last_status = ? WHERE id = ?')
+      .bind(Date.now(), status, c.hookId).run()).meta.changes > 0
+    // Taken as heard, told never to call again, the person deleted the webhook, or it's time to give up.
+    if ((status >= 200 && status < 300) || status === 410 || !answered || c.tries >= RETRIES.length) this.sql.exec('DELETE FROM calls WHERE id = ?', c.id)
+    else this.sql.exec('UPDATE calls SET tries = tries + 1, nextAt = ? WHERE id = ?', Date.now() + RETRIES[c.tries], c.id)
+    await this.schedule()
   }
 
   /** The given people, by whether it may just ring for them or they want to be asked. Null if one isn't in the caller's household. */
@@ -354,6 +417,7 @@ export class TimerBox extends DurableObject<Env> {
   private async waitForNext(t: Row, by: User | null, fromDevice: string | null): Promise<boolean> {
     const p = pomodoroOf(t)
     if (!p || isLast(p)) return false
+    this.reportEnd(t, by)
     this.goTo(t, nextOf(p), null, Date.now())
     // Only these people, because a guest's phone may go on ringing.
     await this.changed(t.id, by, fromDevice, [], this.ears(t.id).map((e) => e.userId))
@@ -362,6 +426,7 @@ export class TimerBox extends DurableObject<Env> {
 
   /** `stillRings`: everyone here stopped their own ring, which doesn't stop a guest's. */
   private async end(t: Row, by: User | null, fromDevice: string | null, tell: string[], stillRings = false): Promise<{ ok: true }> {
+    this.reportEnd(t, by)
     const guests = stillRings ? [] : this.guests(t.id)
     if (!stillRings) this.sql.exec('DELETE FROM guests WHERE timerId = ?', t.id)
     // Their question goes away too.

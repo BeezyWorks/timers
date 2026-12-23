@@ -24,6 +24,8 @@ let sheet = null
 /** A question on top of everything: { title, text, choices: [[label, action, isRed]] } */
 let question = null
 let invite = null
+/** What scripts can use: { keys, hooks, secret }. Read when its dialog opens. */
+let scripts = null
 
 const now = () => Date.now() + skew
 const timers = () => waiting.reduce((list, op) => apply(list, op, me.user.id), snapshot.timers)
@@ -200,6 +202,16 @@ const deleteAccount = () => ask('Delete your account?',
       tell('Your account was deleted.')
     }), true],
   ])
+
+function openScripts() {
+  open({ kind: 'scripts', name: '', canChange: true, url: '' })
+  attempt(async () => {
+    const [{ keys }, { hooks, secret }] = await Promise.all([api.keys(), api.hooks()])
+    scripts = { keys, hooks, secret }
+  })
+}
+const updateScripts = (work) => attempt(async () => { scripts = { ...scripts, ...(await work()) } })
+const copy = (text) => navigator.clipboard.writeText(text).then(() => tell('Copied.'), () => tell('Couldn’t copy. Select it and copy it yourself.'))
 
 const signOut = () => attempt(async () => {
   await api.signOut()
@@ -430,6 +442,7 @@ const SHEETS = {
     h('div', { class: 'group' }, me.devices.length ? me.devices.map((d) => h('div', { class: 'line', key: d.id }, h('span', { class: 'grow' }, d.name), !d.canPush && h('span', { class: 'dim' }, 'No push yet')))
       : h('div', { class: 'line dim' }, 'No devices yet')),
     h('p', { class: 'foot' }, 'This page never makes a sound.'),
+    h('div', { class: 'group' }, button('AI apps and scripts', openScripts, { class: 'line' })),
     h('form', { class: 'group', onsubmit: (e) => { e.preventDefault(); join((s.code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')) } },
       h('div', { class: 'line' }, h('input', { class: 'grow', type: 'text', placeholder: 'Have an invite code?', 'aria-label': 'Invite code', autocomplete: 'off', value: s.code ?? '', oninput: (e) => { s.code = e.target.value; render() } }),
         h('button', { type: 'submit', class: 'pill orange', disabled: (s.code ?? '').replace(/[^A-Za-z0-9]/g, '').length !== 12 }, 'Join'))),
@@ -438,6 +451,43 @@ const SHEETS = {
       button('Sign out', signOut, { class: 'line red' }),
       button('Delete account', deleteAccount, { class: 'line red' })),
     h('p', { class: 'links' }, legal())],
+
+  scripts: (s) => {
+    const address = `${location.origin}/mcp`
+    const day = (ms) => new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' })
+    return ['AI apps and scripts',
+      h('h3', null, 'AI apps'),
+      h('div', { class: 'group' }, h('div', { class: 'line' }, h('code', { class: 'grow' }, address), button('Copy', () => copy(address), { class: 'pill orange', 'aria-label': 'Copy the address' }))),
+      h('p', { class: 'foot' }, 'Add this address as a custom connector in Claude or ChatGPT and sign in. Then ask it for a timer.'),
+      h('h3', null, 'Keys for scripts'),
+      h('div', { class: 'group' }, !scripts ? h('div', { class: 'line dim' }, 'Loading…') : scripts.keys.length ? scripts.keys.map((k) => h('div', { class: 'line', key: k.id },
+        h('span', { class: 'grow' }, k.name, h('small', null, `Ends in ${k.hint}. ${k.canChange ? 'Can change timers' : 'Can only read'}. ${k.usedAt ? `Last used ${day(k.usedAt)}` : 'Never used'}.`)),
+        button('Delete', () => ask(`Delete ${k.name}?`, 'Scripts that use this key will stop working.', [['Delete key', () => updateScripts(() => api.deleteKey(k.id)), true]]), { class: 'pill red', 'aria-label': `Delete ${k.name}` })))
+        : h('div', { class: 'line dim' }, 'No keys yet')),
+      s.made && [h('div', { class: 'group', key: 'made' }, h('div', { class: 'line' }, h('code', { class: 'grow' }, s.made), button('Copy', () => copy(s.made), { class: 'pill orange', 'aria-label': 'Copy the key' }))),
+        h('p', { class: 'foot', key: 'made foot' }, 'Copy your new key now. It won’t be shown again. Anyone who has it can use your timers.')],
+      h('form', { class: 'group', key: 'new key', onsubmit: (e) => {
+        e.preventDefault()
+        updateScripts(async () => {
+          const { key, keys } = await api.makeKey(s.name.trim(), s.canChange)
+          Object.assign(s, { made: key, name: '' })
+          return { keys }
+        })
+      } },
+        h('div', { class: 'line' }, h('input', { class: 'grow', type: 'text', placeholder: 'Name a new key', 'aria-label': 'Name of the new key', autocomplete: 'off', maxlength: 40, value: s.name, oninput: (e) => { s.name = e.target.value; render() } }),
+          h('button', { type: 'submit', class: 'pill orange', disabled: !s.name.trim() }, 'Create')),
+        toggle('It can change timers', s.canChange, (canChange) => { s.canChange = canChange; render() })),
+      h('h3', null, 'Webhooks'),
+      h('div', { class: 'group' }, scripts?.hooks.map((x) => h('div', { class: 'line', key: x.id },
+        h('span', { class: 'grow' }, x.url, h('small', null, x.lastAt === null ? 'Not called yet' : `${x.lastStatus >= 200 && x.lastStatus < 300 ? 'Worked' : x.lastStatus ? `Failed with status ${x.lastStatus}` : 'Didn’t answer'}, ${day(x.lastAt)}`)),
+        button('Delete', () => updateScripts(() => api.deleteHook(x.id)), { class: 'pill red', 'aria-label': `Delete ${x.url}` }))),
+        h('form', { class: 'line', key: 'new hook', onsubmit: (e) => { e.preventDefault(); updateScripts(async () => { const answer = await api.addHook(s.url); s.url = ''; return answer }) } },
+          h('input', { class: 'grow', type: 'text', inputmode: 'url', placeholder: 'https://…', 'aria-label': 'Address of a new webhook', autocomplete: 'off', value: s.url, oninput: (e) => { s.url = e.target.value; render() } }),
+          h('button', { type: 'submit', class: 'pill orange', disabled: !s.url.trim() }, 'Add')),
+        scripts && h('div', { class: 'line', key: 'secret' }, h('span', { class: 'grow' }, 'Signing secret', h('small', null, 'Proves a call came from us')), button('Copy', () => copy(scripts.secret), { class: 'pill', 'aria-label': 'Copy the signing secret' }))),
+      h('p', { class: 'foot' }, 'Each address is called when a timer that rings for you starts, changes, rings, is stopped or is cancelled.'),
+      h('p', { class: 'links' }, h('a', { href: '/developers' }, 'How to use these'))]
+  },
 
   presets: (s) => {
     s.draft ??= settings.presets.map((p) => ({ ...p }))

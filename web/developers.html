@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>AI apps and scripts · All the Timers</title>
+<meta name="description" content="Control your timers from Claude, ChatGPT or your own scripts, and run something when a timer ends.">
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="words">
+<h1>AI apps and scripts</h1>
+<p>Start and change timers from an AI app or your own code, and have your code run when a timer ends. Timers made this way ring on your phones like any other.</p>
+
+<h2 id="ai">AI apps</h2>
+<p>Add this address as a custom connector (a remote MCP server) in Claude or ChatGPT, and sign in with the account you use in the app:</p>
+<pre><code>https://timers.baderech.app/mcp</code></pre>
+<p>Then ask for things like “start timers for this recipe”, “add 5 minutes to the rice and make it ring for Dina too” or “how long is left?”</p>
+<p>Other AI apps can’t sign in yet. If you’d like one added, <a href="mailto:mattaniah@beezyworks.com?subject=All%20the%20Timers">email us</a>.</p>
+
+<h2 id="keys">Scripts</h2>
+<p>Make a key on <a href="/">the website</a>: open the household screen and choose <strong>AI apps and scripts</strong>. Send it with every request.</p>
+<pre><code>curl https://timers.baderech.app/api/timers \
+  -H "Authorization: Bearer $TIMERS_KEY" \
+  -d '{"name": "Rice", "minutes": 18}'</code></pre>
+<p>Requests and answers are JSON. You can make 120 requests a minute.</p>
+<table>
+<tr><th>Request</th><th>What it does</th></tr>
+<tr><td><code>GET /api/timers</code></td><td>Every timer you can see, the people in your household, and the phones that ring for you</td></tr>
+<tr><td><code>GET /api/timers/ID</code></td><td>One timer</td></tr>
+<tr><td><code>POST /api/timers</code></td><td>Starts a timer</td></tr>
+<tr><td><code>POST /api/pomodoros</code></td><td>Starts a Pomodoro</td></tr>
+<tr><td><code>POST /api/timers/ID</code></td><td>Changes a timer</td></tr>
+</table>
+
+<h3>Starting a timer</h3>
+<table>
+<tr><td><code>minutes</code> or <code>seconds</code></td><td>How long, up to a week. Send one of them.</td></tr>
+<tr><td><code>name</code></td><td>Optional</td></tr>
+<tr><td><code>ringFor</code></td><td>Other people it rings for: a list of names or ids from your household</td></tr>
+<tr><td><code>showToHousehold</code></td><td><code>true</code> or <code>false</code>. Left out, it follows your settings.</td></tr>
+<tr><td><code>webhook</code></td><td>An address to call about this timer</td></tr>
+</table>
+<p>A Pomodoro takes <code>focusMinutes</code>, <code>shortBreakMinutes</code>, <code>longBreakMinutes</code> and <code>rounds</code> instead of a name and length. Anything left out follows your settings.</p>
+
+<h3>Changing a timer</h3>
+<p>Send an <code>action</code>, such as <code>{"action": "add_time", "minutes": 5}</code>.</p>
+<table>
+<tr><td><code>pause</code>, <code>resume</code></td><td>For everyone it rings for</td></tr>
+<tr><td><code>add_time</code></td><td>With <code>minutes</code> or <code>seconds</code>. Less than zero takes time off.</td></tr>
+<tr><td><code>rename</code></td><td>With <code>name</code></td></tr>
+<tr><td><code>stop</code></td><td>Stops the ring for you. Other people’s go on.</td></tr>
+<tr><td><code>cancel</code></td><td>Ends it for everyone</td></tr>
+<tr><td><code>ring_for</code></td><td>With <code>person</code>, a name or id</td></tr>
+<tr><td><code>show</code>, <code>hide</code></td><td>Whether your household sees it</td></tr>
+<tr><td><code>next_round</code></td><td>Starts a Pomodoro’s next round</td></tr>
+</table>
+
+<h3>What a timer looks like</h3>
+<pre><code>{
+  "id": "5B0C6E0A-…",
+  "name": "Rice",
+  "state": "running",       // or "paused" or "ringing"
+  "totalSeconds": 1080,
+  "secondsLeft": 1080,
+  "endsAt": "2026-12-23T18:18:00.000Z",  // null while paused
+  "source": "Kitchen script",  // the key that made it
+  "pomodoro": null,
+  "startedBy": "Ari",
+  "startedByYou": true,
+  "ringsForYou": true,
+  "ringsFor": ["Ari"],
+  "asked": [],
+  "shownToHousehold": false
+}</code></pre>
+<p>If something is wrong, the answer has a status of 400 or more, a short <code>error</code> code and a <code>message</code> that says what to fix. New fields may be added at any time.</p>
+
+<h2 id="webhooks">Run something when a timer ends</h2>
+<p>A webhook is a web address we call when something happens to a timer. Give one to a single timer when you start it, or add one on the website for every timer that rings for you, including those started on a phone. It must start with <code>https://</code> and be reachable from the internet.</p>
+<pre><code>{
+  "event": "rang",
+  "at": "2026-12-23T18:18:00.041Z",
+  "by": null,
+  "timer": { "id": "5B0C6E0A-…", "name": "Rice", "state": "ringing", … }
+}</code></pre>
+<table>
+<tr><td><code>started</code></td><td>It began, or the next round of a Pomodoro did</td></tr>
+<tr><td><code>changed</code></td><td>It was paused, resumed, renamed or given a different time</td></tr>
+<tr><td><code>rang</code></td><td>Its time is up</td></tr>
+<tr><td><code>stopped</code></td><td>It rang, and everyone has stopped it, or nobody did for an hour</td></tr>
+<tr><td><code>cancelled</code></td><td>It was ended before it rang</td></tr>
+</table>
+<p><code>by</code> is the name of whoever did it. The timer has the fields above from <code>id</code> to <code>pomodoro</code>.</p>
+<p>Answer with any 2xx status within 10 seconds. Otherwise we try again after about 10 seconds, 1 minute, 10 minutes and 1 hour, then give up. A call can arrive twice or out of order, so use the <code>webhook-id</code> header to skip repeats and <code>at</code> to put them in order.</p>
+
+<h3>Checking that a call is from us</h3>
+<p>Calls are signed as <a href="https://www.standardwebhooks.com">Standard Webhooks</a> describes, and its libraries can check them. Your signing secret is on the website, under <strong>AI apps and scripts</strong>.</p>
+<pre><code>import { Webhook } from 'standardwebhooks'
+
+const { event, timer } = new Webhook(process.env.TIMERS_SECRET).verify(body, headers)
+if (event === 'rang' &amp;&amp; timer.name === 'Oven') await turnOffOven()</code></pre>
+
+<h3>One timer after another</h3>
+<p>Listen for <code>rang</code> or <code>stopped</code>, and start the next timer from your script. If your script answers every <code>started</code> with a new timer, it will never end, so check the name or <code>source</code> first.</p>
+<p class="links"><a href="/about">About and help</a><a href="/privacy">Privacy policy</a><a href="/">Open All the Timers</a></p>
+</main>
+</body>
+</html>

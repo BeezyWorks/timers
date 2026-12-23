@@ -19,6 +19,9 @@ export interface Env extends ApnsEnv, FcmEnv {
   /** Lets one screen at home read one person's timers, and nothing else. Both unset: no such screen. */
   BOARD_KEY?: string
   BOARD_USER?: string
+  /** Requests from scripts and AI apps, per person, and wrong keys, per address. Unset in tests. */
+  PERSON_LIMIT?: RateLimit
+  GUESS_LIMIT?: RateLimit
 }
 
 /** An error whose message is safe to show the person. `code` is for the app. */

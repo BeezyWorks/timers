@@ -12,7 +12,8 @@ const seen = new Map<string, { user: User; until: number }>()
 /** The signed-in Baderech account, checked with the accounts Worker. */
 export async function requireUser(request: Request, env: Env): Promise<User> {
   const authorization = request.headers.get('authorization') ?? cookieToken(request, env)
-  if (authorization?.startsWith('Bearer ')) {
+  // A key for scripts is good only for /api.
+  if (authorization?.startsWith('Bearer ') && !authorization.startsWith('Bearer timers_')) {
     const hit = seen.get(authorization)
     if (hit && hit.until > Date.now()) return hit.user
     seen.delete(authorization)

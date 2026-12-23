@@ -34,6 +34,13 @@ const server = {
   join: (code) => call('POST', `/v1/invites/${code}/accept`),
   leave: () => call('POST', '/v1/household/leave'),
   deleteAccount: () => call('DELETE', '/v1/me'),
+  keys: () => call('GET', '/v1/keys'),
+  /** The answer has the new `key`, which is never shown again. */
+  makeKey: (name, canChange) => call('POST', '/v1/keys', { name, canChange }),
+  deleteKey: (id) => call('DELETE', `/v1/keys/${id}`),
+  hooks: () => call('GET', '/v1/hooks'),
+  addHook: (url) => call('POST', '/v1/hooks', { url }),
+  deleteHook: (id) => call('DELETE', `/v1/hooks/${id}`),
   signIn: (provider) => location.assign(`/sign-in/${provider}`),
   signOut: () => call('DELETE', '/session'),
 }

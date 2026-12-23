@@ -5,8 +5,16 @@ import { defineConfig } from 'vitest/config'
 // A stand-in for Apple: it keeps what it was sent, and a test reads and clears that at push.test. Phones whose token
 // starts with "dead" are gone; "dev" ones only exist on the sandbox host.
 let pushes: unknown[] = []
+// Webhooks go to <test>.hook.example, and the test reads them with a GET. The path is the status to answer with.
+const calls: Record<string, unknown[]> = {}
 async function outside(request: Request) {
   const url = new URL(request.url)
+  if (url.host.endsWith('.hook.example')) {
+    const inbox = (calls[url.host] ??= [])
+    if (request.method === 'GET') return Response.json(inbox.splice(0))
+    inbox.push({ path: url.pathname, headers: Object.fromEntries(request.headers), text: await request.text() })
+    return new Response(null, { status: Number(url.pathname.slice(1)) || 200 })
+  }
   if (url.host === 'push.test') {
     // Test files run side by side, so links.test.ts and android.test.ts have inboxes of their own.
     const inbox = (p: any) => (p.token.startsWith('link_') ? '/link' : p.token.startsWith('and_') ? '/android' : '/')
@@ -33,6 +41,10 @@ async function outside(request: Request) {
 }
 const apnsKey = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' })
 
+// The accounts service's key for AI apps' tokens. Tests get the private half to sign their own.
+const tokenKeys = generateKeyPairSync('ed25519')
+const tokenKey = tokenKeys.privateKey.export({ type: 'pkcs8', format: 'pem' })
+
 const fcmKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' })
 
 export default defineConfig(async () => ({
@@ -55,6 +67,7 @@ export default defineConfig(async () => ({
           ANDROID_PACKAGE: 'app',
           ANDROID_CERTS: 'AA:BB,CC:DD',
           FCM_SERVICE_ACCOUNT: JSON.stringify({ project_id: 'fire', client_email: 'x@fire', private_key: fcmKey }),
+          TOKEN_KEY: tokenKey,
           BOARD_KEY: 'board-key',
           BOARD_USER: 'ari',
         },
@@ -62,6 +75,8 @@ export default defineConfig(async () => ({
         // A stand-in accounts service: "Bearer ari" is Ari.
         serviceBindings: {
           AUTH: async (request: Request) => {
+            if (request.url.endsWith('/jwks')) return Response.json({ keys: [{ ...tokenKeys.publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'EdDSA' }] })
+            if (request.url.includes('/oauth2/public-client')) return Response.json({ client_name: new URL(request.url).searchParams.get('client_id') })
             // One-time code "code-ari" signs in Ari.
             if (request.url.endsWith('/one-time-token/verify')) {
               const { token } = (await request.json()) as { token: string }

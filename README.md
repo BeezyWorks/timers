@@ -66,6 +66,21 @@ up to three links), or on a phone with Settings > Developer > Local Experiences,
 `com.beezyworks.timers.Clip`. `simctl launch` with `SIMCTL_CHILD__XCAppClipURL` set runs it in the simulator, and in debug
 builds `-server http://localhost:8787` points links at a local Worker.
 
+## AI apps, scripts and webhooks
+
+`web/developers.html` (`/developers`) is the public documentation. What it promises has to keep working.
+
+- `/mcp` (`mcp.ts`) is for AI apps. People sign in through the accounts Worker, which must list
+  `https://timers.baderech.app/mcp` with the scope `timers:write`; its `MCP_REDIRECT_URIS` decides which AI apps can.
+- `/api` (`api.ts`) is for people's own scripts, with keys they make on the web page. A key works nowhere else, and can't
+  make keys or webhooks.
+- Both go through `control.ts`, which turns "add five minutes" into the same `Op` a phone sends.
+- Webhooks (`hooks.ts`) are called by the household's Durable Object, which keeps each call until it is answered or has
+  failed five times. `rang` and `stopped` are separate events.
+
+Still to come: a timer that starts another by itself (phones must know of it in advance, to ring with no signal), and
+sign-in for other companies' apps.
+
 ## Releases
 
 A push to `main` with a `feat` or `fix` commit makes a release (`.github/workflows/release.yml`): the server's tests run,

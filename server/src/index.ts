@@ -1,8 +1,13 @@
+import { scripts } from './api'
 import { createSession, endSession, requireUser, signedInPage, startSignIn } from './auth'
 import { HttpError, type Env } from './env'
+import * as hooks from './hooks'
 import * as households from './households'
 import { joinPage } from './joinPage'
+import * as keys from './keys'
 import * as links from './links'
+import { mcp } from './mcp'
+import { resourceMetadata } from './oauth'
 import { timerPage } from './timerPage'
 import * as timers from './timers'
 
@@ -31,6 +36,12 @@ async function api(request: Request, env: Env, path: string): Promise<unknown> {
   if (route === 'DELETE /me') return households.deleteAccount(request, env, user)
   if (route === 'POST /invites') return households.createInvite(env, user)
   if (route === 'POST /household/leave') return households.leaveHousehold(env, user)
+  if (route === 'GET /keys') return keys.list(env, user)
+  if (route === 'POST /keys') return keys.create(env, user, await json())
+  if (route === 'GET /hooks') return hooks.list(env, user)
+  if (route === 'POST /hooks') return hooks.create(env, user, await json())
+  const made = /^\/(keys|hooks)\/([\w-]{36})$/.exec(path)
+  if (made && request.method === 'DELETE') return (made[1] === 'keys' ? keys : hooks).remove(env, user, made[2])
   const invite = /^\/invites\/([\w-]{8,40})(\/accept)?$/.exec(path)
   if (invite && request.method === 'GET' && !invite[2]) return households.previewInvite(env, user, invite[1])
   if (invite && request.method === 'POST' && invite[2]) return households.acceptInvite(env, user, invite[1])
@@ -65,13 +76,17 @@ export default {
       await timers.receipt(env, receipt[1]).catch((e) => console.error(e))
       return new Response(null, { status: 204 })
     }
+    // Where an AI app learns who to sign in with.
+    if (/^\/\.well-known\/oauth-protected-resource(\/mcp)?$/.test(pathname)) return resourceMetadata(env)
     const provider = /^\/sign-in\/(google|apple)$/.exec(pathname)
     if (provider && request.method === 'GET') return startSignIn(env, provider[1])
     if (pathname === '/signed-in') return signedInPage()
     const session = pathname === '/session' && { POST: createSession, DELETE: endSession }[request.method]
-    if (!session && !pathname.startsWith('/v1/')) return new Response('Not found', { status: 404 })
+    if (!session && pathname !== '/mcp' && !/^\/(v1|api)\//.test(pathname)) return new Response('Not found', { status: 404 })
     try {
       if (session) return await session(request, env)
+      if (pathname === '/mcp') return await mcp(request, env)
+      if (pathname.startsWith('/api/')) return await scripts(request, env, pathname.slice(4))
       return Response.json(await api(request, env, pathname.slice(3)), { headers: { 'cache-control': 'no-store' } })
     } catch (e) {
       if (e instanceof HttpError) return Response.json({ error: e.code, message: e.message }, { status: e.status })

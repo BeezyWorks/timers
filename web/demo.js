@@ -12,6 +12,8 @@ const timer = (label, total, minutes, more = {}) => ({
 let signedIn = kind !== 'signed-out'
 let members = [{ id: 'me', name: 'Ari' }, { id: 'dina', name: 'Dina' }, { id: 'noa', name: 'Noa' }]
 let settings = null
+let keys = [{ id: '1', name: 'Kitchen lights', hint: 'a41b', canChange: false, usedAt: Date.now() - 3_600_000 }]
+let hooks = [{ id: '1', url: 'https://home.example/api/webhook/timers', lastAt: Date.now() - 3_600_000, lastStatus: 500 }]
 let seq = 1
 let timers = kind === 'empty' ? [] : [
   timer('Veggies', 20, kind === 'ringing' ? -0.1 : 13.4, { people: [person('me', 'iPhone'), person('dina', 'iPhone')] }),
@@ -50,6 +52,15 @@ export const demo = {
     members = members.slice(0, 1)
     return me()
   }),
+  keys: () => answer(() => ({ keys })),
+  makeKey: (name, canChange) => answer(() => {
+    keys = [...keys, { id: crypto.randomUUID(), name, hint: '9f3c', canChange, usedAt: null }]
+    return { key: `timers_${'0123456789abcdef'.repeat(3)}`, keys }
+  }),
+  deleteKey: (id) => answer(() => ({ keys: (keys = keys.filter((k) => k.id !== id)) })),
+  hooks: () => answer(() => ({ hooks, secret: 'whsec_made-up' })),
+  addHook: (url) => answer(() => ({ hooks: (hooks = [...hooks, { id: crypto.randomUUID(), url, lastAt: null, lastStatus: null }]), secret: 'whsec_made-up' })),
+  deleteHook: (id) => answer(() => ({ hooks: (hooks = hooks.filter((x) => x.id !== id)), secret: 'whsec_made-up' })),
   signIn: () => location.assign('?demo'),
   deleteAccount: async () => { signedIn = false },
   signOut: async () => { signedIn = false },

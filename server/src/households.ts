@@ -141,6 +141,7 @@ export async function deleteAccount(request: Request, env: Env, user: User) {
   await deleteSignIn(request, env)
   // Before the timers end, so their own phones aren't told to stop: what is set there still rings.
   await env.DB.prepare('DELETE FROM devices WHERE user_id = ?').bind(user.id).run()
+  await env.DB.batch(['api_keys', 'hooks', 'hook_secrets'].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(user.id)))
   await erase(env, user)
   const from = await householdOf(env, user)
   await env.DB.batch([
