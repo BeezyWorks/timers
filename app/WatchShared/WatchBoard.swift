@@ -73,6 +73,11 @@ enum WatchTime {
     let s = Int((max(0, seconds) - 0.05).rounded(.up))
     return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
   }
+  /// Hours and minutes, 1:23. Nil under an hour.
+  static func hours(_ seconds: TimeInterval) -> String? {
+    let s = Int((max(0, seconds) - 0.05).rounded(.up))
+    return s >= 3600 ? String(format: "%d:%02d", s / 3600, s / 60 % 60) : nil
+  }
   static func short(_ seconds: TimeInterval) -> String {
     Duration.seconds(seconds.rounded()).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated))
   }

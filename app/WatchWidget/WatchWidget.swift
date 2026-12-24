@@ -37,6 +37,7 @@ struct Provider: TimelineProvider {
   }
   func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
     nonisolated(unsafe) let completion = completion
+    let family = context.family
     Task {
       // If the app just saved the timers, that is why this runs. Otherwise it is most likely a push.
       if WatchBoard.savedAt.timeIntervalSinceNow < -3, let fresh = await WatchServer.items() {
@@ -48,7 +49,9 @@ struct Provider: TimelineProvider {
         }
         WatchBoard.saved = board
       }
-      completion(Timeline(entries: entries(), policy: .never))
+      // Only the round face needs its minutes spelled out.
+      let ticks = family == .accessoryCircular ? minutes() : (dates: [], more: false)
+      completion(Timeline(entries: entries(ticks.dates), policy: ticks.more ? .after(.now + Self.reach - 1800) : .never))
     }
   }
 
@@ -56,10 +59,29 @@ struct Provider: TimelineProvider {
     .init(date: .now, item: .init(id: "", title: "Rice", total: 1080, end: .now.addingTimeInterval(252), left: 0, others: []))
   }
 
-  /// One for now, and one for each time a timer ends and the next takes its place. The face counts down by itself.
-  private func entries() -> [Entry] {
+  /// How far ahead the minutes are laid out. A longer timer gets the rest when the timeline reloads.
+  private static let reach: TimeInterval = 4 * 3600
+
+  /// When the hours and minutes on the round face change, until the last hour, which counts down by itself.
+  private func minutes() -> (dates: [Date], more: Bool) {
+    let now = Date.now, limit = now + Self.reach
+    var dates: [Date] = [], from = now, more = false
+    for end in WatchBoard.saved.items.compactMap(\.end).filter({ $0 > now }).sorted() {
+      // 1:23 lasts from 1:23:59 left to 1:23:00 left, and 59:59 is where the seconds take over.
+      var at = end - 3599
+      while at > from {
+        if at <= limit { dates.append(at) } else { more = true }
+        at -= 60
+      }
+      from = end
+    }
+    return (dates, more)
+  }
+
+  /// One for now, one for each time a timer ends and the next takes its place, and any extra. The rest counts down by itself.
+  private func entries(_ extra: [Date] = []) -> [Entry] {
     let items = WatchBoard.saved.items
-    let moments = [Date.now] + items.compactMap(\.end).filter { $0 > .now }.sorted()
+    let moments = [Date.now] + (items.compactMap(\.end).filter { $0 > .now } + extra).sorted()
     return moments.map { at in
       Entry(date: at, item: items.filter { ($0.end ?? .distantPast) > at }.min { $0.end! < $1.end! } ?? items.first { $0.end == nil })
     }
@@ -90,7 +112,11 @@ struct Face: View {
       if let item = entry.item {
         ZStack {
           bar(item).progressViewStyle(.circular).tint(orange)
-          remaining(item).font(.system(size: 13, weight: .medium)).minimumScaleFactor(0.6).padding(6)
+          Group {
+            // With the seconds too it doesn't fit in the ring.
+            if let long = WatchTime.hours(item.remaining(at: entry.date)) { Text(long).monospacedDigit() } else { remaining(item) }
+          }
+          .font(.system(size: 13, weight: .medium)).lineLimit(1).minimumScaleFactor(0.6).padding(6)
         }
       } else {
         ZStack {
