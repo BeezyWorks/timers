@@ -65,6 +65,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     Task {
       try? await push?.act()
       await TimerStore.shared.refresh()
+      await WatchLink.shared.updateBeforeSleep()
       done(.newData)
     }
   }

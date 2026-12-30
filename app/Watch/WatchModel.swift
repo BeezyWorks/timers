@@ -67,6 +67,7 @@ final class WatchModel: NSObject {
   }
 
   /// Asks without holding up the screen. Nil if the phone didn't answer.
+  @discardableResult
   func tell(_ ask: WatchAsk) async -> WatchAnswer? {
     let session = WCSession.default
     // The app may have only just been started.
@@ -79,6 +80,46 @@ final class WatchModel: NSObject {
     }
     if let answer { hear(answer) }
     return answer
+  }
+
+  /// Keeps the timers right while the app is open. The phone knows best, since it has changes the server hasn't heard yet;
+  /// the server answers when the phone doesn't.
+  func keepFresh() async {
+    guard !demo else { return }
+    while !Task.isCancelled {
+      if !busy {
+        let before = heard
+        Task { await tell(.look) }
+        // The phone takes up to three seconds to ask the server.
+        for _ in 0..<50 where heard == before && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+        if heard == before, !Task.isCancelled, let fresh = await WatchServer.items(), heard == before, !busy {
+          var new = board
+          // One started here may not have reached the server, and its alarm must not be dropped for that.
+          let own = board.items.filter { item in
+            WristAlarm.shared.owns(item.id) && !item.isOver(at: .now) && !fresh.contains { $0.id == item.id }
+          }
+          new.items = (fresh.map { item in
+            var item = item
+            item.others = board.items.first { $0.id == item.id }?.others ?? []
+            return item
+          } + own).sorted { ($0.end ?? .distantFuture, $0.id) < ($1.end ?? .distantFuture, $1.id) }
+          take(new)
+        }
+      }
+      try? await Task.sleep(for: .seconds(10))
+    }
+  }
+  /// How many times the phone has told us the timers.
+  private var heard = 0
+
+  /// Waits, a few seconds at most, for what the phone sent while the app was closed.
+  func received() async {
+    let session = WCSession.default
+    for _ in 0..<50 where session.activationState != .activated || session.hasContentPending {
+      try? await Task.sleep(for: .milliseconds(100))
+    }
+    // What came last is still on its way to `take`.
+    try? await Task.sleep(for: .milliseconds(300))
   }
 
   /// Stops the ring everywhere this person has it. The phone and the server are both told, since either may be out of
@@ -110,6 +151,7 @@ final class WatchModel: NSObject {
   }
 
   private func hear(_ answer: WatchAnswer) {
+    heard += 1
     if Keychain.token != answer.token {
       Keychain.token = answer.token
       Task.detached { if let info = await WidgetCenter.shared.currentPushInfo { await WatchServer.register(info.token) } }
@@ -140,7 +182,10 @@ final class WatchModel: NSObject {
 
   nonisolated private func received(_ info: [String: Any]) {
     guard let data = info["board"] as? Data, let new = try? JSONDecoder().decode(WatchBoard.self, from: data) else { return }
-    Task { @MainActor in take(new) }
+    Task { @MainActor in
+      heard += 1
+      take(new)
+    }
   }
 
   #if DEBUG

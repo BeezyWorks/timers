@@ -13,9 +13,9 @@ struct WatchApp: App {
         .tint(.alarm)
         .onChange(of: phase, initial: true) {
           guard phase == .active else { return }
-          model.ask(.look)
           WristAlarm.shared.arrange()
         }
+        .task(id: phase == .active) { if phase == .active { await model.keepFresh() } }
     }
   }
 }
@@ -23,6 +23,20 @@ struct WatchApp: App {
 final class WatchDelegate: NSObject, WKApplicationDelegate {
   /// watchOS started the app because its alarm is due.
   func handle(_ session: WKExtendedRuntimeSession) { WristAlarm.shared.resume(session) }
+
+  /// The phone sent the timers while the app was closed. Stays awake until they are saved and the complication is told.
+  func handle(_ tasks: Set<WKRefreshBackgroundTask>) {
+    for task in tasks {
+      guard let task = task as? WKWatchConnectivityRefreshBackgroundTask else {
+        task.setTaskCompletedWithSnapshot(task is WKSnapshotRefreshBackgroundTask)
+        continue
+      }
+      Task {
+        await WatchModel.shared.received()
+        task.setTaskCompletedWithSnapshot(false)
+      }
+    }
+  }
 }
 
 extension Color {

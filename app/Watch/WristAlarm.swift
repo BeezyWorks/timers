@@ -36,6 +36,7 @@ final class WristAlarm: NSObject {
   }
 
   /// This timer was started here.
+  func owns(_ id: String) -> Bool { owned.contains(id) }
   func own(_ id: String) { owned = owned.suffix(30) + [id] }
 
   // MARK: Setting it

@@ -30,7 +30,10 @@ A timer started on the watch rings on the watch (`WristAlarm.swift`), and on the
 - watchOS allows an app one alarm, set while the app is open. With several timers from the watch, it rings the next one and
   the phone rings the others on time, until the watch app is opened again.
 
-The server pushes to the complication too (WidgetKit push), which then fetches the timers itself.
+The complication hears of a change in three ways, since watchOS may hold any of them back: the server pushes to it (WidgetKit
+push) and it fetches the timers itself; the same change's push wakes the phone app, which sends the watch the timers; and
+it asks the server every half hour. While the watch app is open it asks the phone every ten seconds, or the server if the
+phone doesn't answer.
 
 ## Android
 

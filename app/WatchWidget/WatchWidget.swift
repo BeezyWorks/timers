@@ -50,8 +50,8 @@ struct Provider: TimelineProvider {
         WatchBoard.saved = board
       }
       // Only the round face needs its minutes spelled out.
-      let ticks = family == .accessoryCircular ? minutes() : (dates: [], more: false)
-      completion(Timeline(entries: entries(ticks.dates), policy: ticks.more ? .after(.now + Self.reach - 1800) : .never))
+      let ticks = family == .accessoryCircular ? minutes() : []
+      completion(Timeline(entries: entries(ticks), policy: .after(.now + Self.recheck)))
     }
   }
 
@@ -62,20 +62,23 @@ struct Provider: TimelineProvider {
   /// How far ahead the minutes are laid out. A longer timer gets the rest when the timeline reloads.
   private static let reach: TimeInterval = 4 * 3600
 
+  /// watchOS may hold back or drop a push, so ask again now and then anyway.
+  private static let recheck: TimeInterval = 30 * 60
+
   /// When the hours and minutes on the round face change, until the last hour, which counts down by itself.
-  private func minutes() -> (dates: [Date], more: Bool) {
+  private func minutes() -> [Date] {
     let now = Date.now, limit = now + Self.reach
-    var dates: [Date] = [], from = now, more = false
+    var dates: [Date] = [], from = now
     for end in WatchBoard.saved.items.compactMap(\.end).filter({ $0 > now }).sorted() {
       // 1:23 lasts from 1:23:59 left to 1:23:00 left, and 59:59 is where the seconds take over.
       var at = end - 3599
       while at > from {
-        if at <= limit { dates.append(at) } else { more = true }
+        if at <= limit { dates.append(at) }
         at -= 60
       }
       from = end
     }
-    return (dates, more)
+    return dates
   }
 
   /// One for now, one for each time a timer ends and the next takes its place, and any extra. The rest counts down by itself.

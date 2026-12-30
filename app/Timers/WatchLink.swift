@@ -28,6 +28,14 @@ final class WatchLink: NSObject {
     }
   }
 
+  /// Sends the timers after a push. iOS lets this app sleep as soon as the push is dealt with, and if the push started
+  /// the app, the watch can't be reached for the first moments.
+  func updateBeforeSleep() async {
+    guard WCSession.isSupported() else { return }
+    for _ in 0..<30 where WCSession.default.activationState != .activated { try? await Task.sleep(for: .milliseconds(100)) }
+    update()
+  }
+
   private func answer(_ data: Data) async -> Data {
     let store = TimerStore.shared
     if let note = try? JSONDecoder().decode(WatchNote.self, from: data), !note.isStale {
