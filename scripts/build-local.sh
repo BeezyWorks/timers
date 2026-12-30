@@ -139,8 +139,12 @@ build() {
     -destination "generic/platform=iOS" -derivedDataPath "$WORKTREE/build" -archivePath "$WORKTREE/Timers.xcarchive" \
     CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="${REF#v}" CURRENT_PROJECT_VERSION="$BUILD" archive || return 1
   local app="$WORKTREE/Timers.xcarchive/Products/Applications/Timers.app" config="$WORKTREE/app/Config" part rights
+  # The App Clip's id isn't registered with Apple, and this key can't do it, so signing it fails the whole build. Once
+  # com.beezyworks.timers.Clip is registered (see the README), take this line out.
+  rm -rf "$app/AppClips"
   # Inside out: signing a bundle seals what is in it.
   for part in "$app"/Watch/Watch.app/PlugIns/*.appex "$app/Watch/Watch.app" "$app"/PlugIns/*.appex "$app"/AppClips/*.app; do
+    [[ -e "$part" ]] || continue
     # Only the complication gets pushes of its own.
     rights=Extension
     [[ "$part" == */WatchWidget.appex ]] && rights=WatchWidget

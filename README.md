@@ -90,6 +90,10 @@ the guests' ringing.
 - Once the app is installed it finds the clip's links in the app group and has the timer going at first launch.
 - Anywhere else, the link is a web page that counts down.
 
+Builds leave the App Clip out for now, because its id isn't registered with Apple. To put it back: at developer.apple.com,
+Identifiers, add an App ID of type App Clip, `com.beezyworks.timers.Clip`, with `com.beezyworks.timers` as its parent and the
+capabilities in `app/Config/Clip.entitlements`, then take out the `rm -rf "$app/AppClips"` line in `scripts/build-local.sh`.
+
 The App Clip opens from links only once the app is in the App Store. On release:
 
 1. In App Store Connect, fill in the default App Clip experience, and add an advanced one for `https://timers.baderech.app/t`.
