@@ -336,7 +336,10 @@ it('lets the screen at home read one person’s timers with its key, and nothing
   await op('dina', theirs)
   const { status, body } = await call('board-key', 'GET', '/board')
   expect(status).toBe(200)
-  expect(body.timers).toEqual([{ id: mine.id, label: 'Rice', total: mine.total, endsAt: mine.endsAt, left: null }])
+  expect(body.timers).toEqual([{ id: mine.id, label: 'Rice', total: mine.total, endsAt: mine.endsAt, left: null, shared: false }])
+  // Marked, so a screen the whole household sees can leave out the private ones.
+  await op('dina', start({ label: 'Challah', shared: true }))
+  expect((await call('board-key', 'GET', '/board')).body.timers.map((t: any) => [t.label, t.shared])).toContainEqual(['Challah', true])
   expect((await call('ari', 'GET', '/board')).status).toBe(401)
 })
 

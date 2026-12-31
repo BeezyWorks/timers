@@ -19,7 +19,7 @@ export async function board(request: Request, env: Env) {
   const row = await env.DB.prepare('SELECT household_id FROM members WHERE user_id = ?').bind(env.BOARD_USER).first<{ household_id: string }>()
   if (!row) return { timers: [] }
   const { timers } = await box(env, row.household_id).snapshot(env.BOARD_USER)
-  return { timers: timers.map(({ id, label, total, endsAt, left }) => ({ id, label, total, endsAt, left })) }
+  return { timers: timers.map(({ id, label, total, endsAt, left, shared }) => ({ id, label, total, endsAt, left, shared })) }
 }
 
 export async function act(env: Env, user: User, device: string | null, body: unknown) {
