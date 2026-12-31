@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
+import com.beezyworks.timers.shared.Length
 import com.beezyworks.timers.shared.MINUTE
 import com.beezyworks.timers.shared.WatchAnswer
 import com.beezyworks.timers.shared.WatchAsk
@@ -15,11 +16,13 @@ import com.beezyworks.timers.shared.WatchAsk.What
 import com.beezyworks.timers.shared.WatchBoard
 import com.beezyworks.timers.shared.WatchPaths
 import com.beezyworks.timers.shared.json
+import com.beezyworks.timers.shared.newId
 import com.beezyworks.timers.shared.now
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.Wearable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
@@ -32,11 +35,35 @@ object Model {
   var busy by mutableStateOf(false)
     private set
   var problem by mutableStateOf<String?>(null)
+
+  data class Start(val title: String, val length: Long, val begun: Boolean = false)
+  /** The timer being started, until the person has seen that it was. */
+  var starting by mutableStateOf<Start?>(null)
+    private set
+  /** What was started on this watch lately, newest first. */
+  var recents by mutableStateOf(runCatching { json.decodeFromString<List<WatchBoard.Preset>>(app.prefs.getString("recents", null)!!) }.getOrDefault(emptyList()))
+    private set
   private var demo = false
+  private var demoFails = false
+
+  fun start(title: String, length: Long) {
+    if (busy || starting != null) return
+    // The watch picks the id, so it knows which timer is its own.
+    val id = newId()
+    WristAlarm.own(id)
+    starting = Start(title, length)
+    ask(WatchAsk(What.START, id, title, length)) {
+      starting = starting?.copy(begun = true)
+      val new = WatchBoard.Preset("$length $title", title, length)
+      recents = (listOf(new) + recents.filter { it.id != new.id }).take(3)
+      if (!demo) app.prefs.edit { putString("recents", json.encodeToString(recents)) }
+      scope.launch { delay(1_200); starting = null }
+    }
+  }
 
   /** `done` runs once the phone has done it. */
   fun ask(ask: WatchAsk, done: () -> Unit = {}) {
-    if (demo) return done()
+    if (demo) return pretend(ask, done)
     if (ask.what == What.LOOK) { scope.launch { tell(ask) }; return }
     if (busy) return
     if (ask.what in listOf(What.DISMISS, What.CANCEL, What.ADD, What.NEXT)) WristAlarm.hush(ask.id)
@@ -44,7 +71,7 @@ object Model {
     scope.launch {
       val answer = tell(ask)
       busy = false
-      if (answer == null) fail("Your phone didn’t answer, so nothing changed. It sets the alarms, so it needs to be nearby.")
+      if (answer == null) fail(SILENT)
       else if (answer.problem != null) fail(answer.problem!!)
       else { buzz(VibrationEffect.EFFECT_CLICK); done() }
     }
@@ -103,6 +130,7 @@ object Model {
   }
 
   private fun fail(why: String) {
+    starting = null
     problem = why
     buzz(VibrationEffect.EFFECT_DOUBLE_CLICK)
   }
@@ -112,9 +140,26 @@ object Model {
     vibrator.vibrate(VibrationEffect.createPredefined(effect))
   }
 
-  /** Made-up timers, in debug builds: `--es demo list`, `ringing` or `idle`. */
+  private const val SILENT = "Your phone didn’t answer, so nothing changed. It sets the alarms, so it needs to be nearby."
+
+  /** Starts a timer after a moment, as a phone would. */
+  private fun pretend(ask: WatchAsk, done: () -> Unit) {
+    if (ask.what != What.START) return done()
+    busy = true
+    scope.launch {
+      delay(3_000)
+      busy = false
+      if (demoFails) return@launch fail(SILENT)
+      take(board.copy(items = board.items + WatchBoard.Item(ask.id, ask.title.ifEmpty { Length.short(ask.ms) }, ask.ms, now() + ask.ms, ask.ms)))
+      done()
+    }
+  }
+
+  /** Made-up timers, in debug builds: `--es demo list`, `ringing` or `idle`. With `idle,fail` the phone doesn't answer. */
   fun loadDemo(words: List<String>) {
     demo = true
+    demoFails = "fail" in words
+    recents = listOf("" to 90, "Rice" to 1080, "" to 420).map { WatchBoard.Preset("${it.second * 1000L} ${it.first}", it.first, it.second * 1000L) }
     fun item(title: String, total: Int, left: Double, paused: Boolean = false, others: List<String> = emptyList()) =
       WatchBoard.Item(title, title, total * MINUTE, if (paused) null else now() + (left * MINUTE).toLong(), (left * MINUTE).toLong(), others)
     val items = listOf(item("Rice", 18, 4.2), item("Veggies", 20, if ("ringing" in words) -0.1 else 13.4, others = listOf("Dina")), item("45 min", 45, 31.5), item("Dough", 90, 62.0, paused = true))
