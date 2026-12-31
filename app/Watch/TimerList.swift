@@ -2,32 +2,39 @@ import SwiftUI
 
 struct TimerList: View {
   @Environment(WatchModel.self) private var model
-  @State private var adding = Self.shows("-new") || Self.shows("-dial")
-  @State private var open: String?
+  private enum Screen: Hashable { case new, custom, timer(String) }
+  @State private var path: [Screen] = shows("-dial") ? [.custom] : shows("-new") ? [.new] : []
 
   static func shows(_ argument: String) -> Bool { ProcessInfo.processInfo.arguments.contains(argument) }
 
   var body: some View {
-    @Bindable var model = model
-    TimelineView(.periodic(from: .now, by: 1)) { time in
-      let ringing = model.board.items.first { $0.isOver(at: time.date) && $0.end! > time.date.addingTimeInterval(-3600) }
-      let idle = model.board.items.allSatisfy { $0.isOver(at: time.date) }
-      NavigationStack {
+    NavigationStack(path: $path) {
+      TimelineView(.periodic(from: .now, by: 1)) { time in
+        let ringing = model.board.items.first { $0.isOver(at: time.date) && $0.end! > time.date.addingTimeInterval(-3600) }
+        let idle = model.board.items.allSatisfy { $0.isOver(at: time.date) }
         Group {
-          if let ringing { Ringing(item: ringing) } else if idle { StartPad() } else { list(time.date) }
+          if let ringing { Ringing(item: ringing) } else if idle { StartPad { path.append(.custom) } } else { list(time.date) }
         }
-        .navigationDestination(item: $open) { id in Manage(id: id) }
         .toolbar {
           if ringing == nil, !idle {
             ToolbarItem(placement: .topBarLeading) {
-              Button("New timer", systemImage: "plus") { adding = true }
+              Button("New timer", systemImage: "plus") { path = [.new] }
                 .labelStyle(.iconOnly).buttonStyle(.borderedProminent).buttonBorderShape(.circle).tint(.alarm).foregroundStyle(.black)
             }
           }
         }
       }
+      .navigationDestination(for: Screen.self) { screen in
+        switch screen {
+        case .new: StartPad { path.append(.custom) }
+        case .custom: CustomTime()
+        case .timer(let id): Manage(id: id)
+        }
+      }
     }
-    .sheet(isPresented: $adding) { NewTimer() }
+    .overlay { if let start = model.starting { Starting(start: start) } }
+    // Behind the cover, so it lifts to show the new timer. After a failure the chosen time is still there.
+    .onChange(of: model.starting?.begun) { if model.starting?.begun == true { path = [] } }
     .alert(model.problem ?? "", isPresented: Binding { model.problem != nil } set: { if !$0 { model.problem = nil } }) {
       Button("OK") {}
     }
@@ -37,7 +44,7 @@ struct TimerList: View {
     List {
       ForEach(model.board.items.filter { !$0.isOver(at: now) }) { item in
         HStack {
-          Button { open = item.id } label: {
+          Button { path = [.timer(item.id)] } label: {
             VStack(alignment: .leading, spacing: 0) {
               Text(WatchTime.clock(item.remaining(at: now)))
                 .font(.system(size: 34, weight: .light)).monospacedDigit().minimumScaleFactor(0.6)

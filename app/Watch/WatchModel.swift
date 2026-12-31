@@ -12,7 +12,15 @@ final class WatchModel: NSObject {
   private(set) var board = WatchBoard.saved
   /// The phone is being asked for something.
   private(set) var busy = false
-  var problem: String?
+  var problem: String? { didSet { if problem != nil { starting = nil } } }
+
+  struct Start { var title: String; var seconds: TimeInterval; var begun = false }
+  /// The timer being started, until the person has seen that it was.
+  private(set) var starting: Start?
+  /// What was started on this watch lately, newest first.
+  private(set) var recents: [WatchBoard.Preset] =
+    UserDefaults.standard.data(forKey: "recents").flatMap { try? JSONDecoder().decode([WatchBoard.Preset].self, from: $0) } ?? []
+
   private var demo = false
 
   private override init() {
@@ -27,9 +35,32 @@ final class WatchModel: NSObject {
     WCSession.default.activate()
   }
 
+  func start(_ title: String, _ seconds: TimeInterval) {
+    guard starting == nil else { return }
+    let id = UUID().uuidString
+    WristAlarm.shared.own(id)
+    starting = Start(title: title, seconds: seconds)
+    ask(.start(title: title, seconds: seconds, id: id)) {
+      self.starting?.begun = true
+      self.remember(title, seconds)
+      Task {
+        try? await Task.sleep(for: .seconds(1.2))
+        self.starting = nil
+      }
+    }
+  }
+
+  private func remember(_ title: String, _ seconds: TimeInterval) {
+    let new = WatchBoard.Preset(id: "\(seconds) \(title)", title: title, seconds: seconds)
+    recents = Array(([new] + recents.filter { $0.id != new.id }).prefix(3))
+    if !demo { UserDefaults.standard.set(try? JSONEncoder().encode(recents), forKey: "recents") }
+  }
+
   /// `done` runs once the phone has done it.
   func ask(_ ask: WatchAsk, done: @escaping @MainActor () -> Void = {}) {
-    if demo { return done() }
+    #if DEBUG
+      if demo { return pretend(ask, done) }
+    #endif
     WristAlarm.shared.hush(ask)
     let looking = if case .look = ask { true } else { false }
     let session = WCSession.default
@@ -53,7 +84,7 @@ final class WatchModel: NSObject {
         guard self.finish(number) else { return }
         guard let answer else { return self.fail() }
         self.problem = answer.problem
-        WKInterfaceDevice.current().play(answer.problem == nil ? .click : .failure)
+        WKInterfaceDevice.current().play(answer.problem != nil ? .failure : self.starting != nil ? .start : .click)
         if answer.problem == nil { done() }
       }
     } errorHandler: { @Sendable _ in
@@ -189,8 +220,25 @@ final class WatchModel: NSObject {
   }
 
   #if DEBUG
+    /// Starts a timer after a moment, as a phone would. With `-fail` the phone doesn't answer.
+    private func pretend(_ ask: WatchAsk, _ done: @escaping @MainActor () -> Void) {
+      guard case .start(let title, let seconds, let id) = ask else { return done() }
+      busy = true
+      Task {
+        try? await Task.sleep(for: .seconds(3))
+        busy = false
+        if ProcessInfo.processInfo.arguments.contains("-fail") { return fail() }
+        board.items.append(.init(
+          id: id ?? title, title: title.isEmpty ? WatchTime.short(seconds) : title, total: seconds, end: .now.addingTimeInterval(seconds), left: seconds, others: []))
+        done()
+      }
+    }
+
     private func loadDemo() {
       demo = true
+      if !ProcessInfo.processInfo.arguments.contains("-fresh") {
+        recents = [("", 90), ("Rice", 1080), ("", 420)].map { .init(id: "\($0.1) \($0.0)", title: $0.0, seconds: $0.1) }
+      }
       let ringing = ProcessInfo.processInfo.arguments.contains("-ringing")
       func item(_ title: String, _ total: Double, _ left: Double, paused: Bool = false, others: [String] = []) -> WatchBoard.Item {
         .init(id: title, title: title, total: total * 60, end: paused ? nil : .now.addingTimeInterval(left * 60), left: left * 60, others: others)

@@ -1,44 +1,52 @@
 import SwiftUI
 
-struct NewTimer: View {
-  @Environment(\.dismiss) private var dismiss
-  var body: some View { NavigationStack { StartPad { dismiss() } } }
-}
-
-/// One-tap starts, like the phone's pad but fewer times, so the presets show too. The main screen when nothing is running.
+/// Any length first, then what was started here lately, then one-tap times and the presets. The main screen when nothing
+/// is running.
 struct StartPad: View {
   @Environment(WatchModel.self) private var model
-  @State private var dial = TimerList.shows("-dial")
-  var started: () -> Void = {}
+  var custom: () -> Void
 
   private static let minutes = [1, 5, 10, 15, 20, 30]
 
   var body: some View {
     List {
-      Grid(horizontalSpacing: 6, verticalSpacing: 6) {
-        ForEach(0..<2) { row in
-          GridRow { ForEach(Self.minutes[row * 3..<row * 3 + 3], id: \.self) { time($0) } }
-        }
+      Button(action: custom) {
+        Label("Custom time", systemImage: "timer").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity)
       }
-      .buttonStyle(.plain).listRowBackground(Color.clear).listRowInsets(.init())
-      ForEach(model.board.presets) { preset in
-        Button { start(preset.title, preset.seconds) } label: {
-          HStack {
-            Text(preset.title).lineLimit(1)
-            Spacer()
-            Text(WatchTime.short(preset.seconds)).foregroundStyle(.alarm)
+      .listRowBackground(Capsule().fill(.alarm))
+      if !model.recents.isEmpty {
+        Section("Recent") { ForEach(model.recents) { row($0) } }
+      }
+      Section {
+        Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+          ForEach(0..<2) { row in
+            GridRow { ForEach(Self.minutes[row * 3..<row * 3 + 3], id: \.self) { time($0) } }
           }
         }
-        .accessibilityHint("Starts it")
+        .buttonStyle(.plain).listRowBackground(Color.clear).listRowInsets(.init())
+        ForEach(model.board.presets) { row($0) }
       }
-      Button("Other…") { dial = true }
     }
     .disabled(model.busy)
-    .navigationDestination(isPresented: $dial) { Dial(start: { start("", $0) }) }
+  }
+
+  private func row(_ preset: WatchBoard.Preset) -> some View {
+    Button { model.start(preset.title, preset.seconds) } label: {
+      HStack {
+        Text(preset.title.isEmpty ? WatchTime.short(preset.seconds) : preset.title).lineLimit(1)
+        Spacer()
+        if preset.title.isEmpty {
+          Image(systemName: "play.fill").font(.footnote).foregroundStyle(.alarm)
+        } else {
+          Text(WatchTime.short(preset.seconds)).foregroundStyle(.alarm)
+        }
+      }
+    }
+    .accessibilityHint("Starts it")
   }
 
   private func time(_ minutes: Int) -> some View {
-    Button { start("", Double(minutes) * 60) } label: {
+    Button { model.start("", Double(minutes) * 60) } label: {
       Color.clear.aspectRatio(1, contentMode: .fit)
         .overlay {
           VStack(spacing: -3) {
@@ -51,45 +59,64 @@ struct StartPad: View {
     }
     .accessibilityLabel("Start \(minutes) \(minutes == 1 ? "minute" : "minutes")")
   }
+}
 
-  private func start(_ title: String, _ seconds: TimeInterval) {
-    let id = UUID().uuidString
-    WristAlarm.shared.own(id)
-    model.ask(.start(title: title, seconds: seconds, id: id)) {
-      dial = false
-      started()
+/// Hours, minutes and seconds. The crown turns the minutes until another column is tapped.
+struct CustomTime: View {
+  private enum Column { case hours, minutes, seconds }
+  @Environment(WatchModel.self) private var model
+  @State private var hours = 0
+  @State private var minutes = 5
+  @State private var seconds = 0
+  @FocusState private var turning: Column?
+
+  var body: some View {
+    let length = TimeInterval(hours * 3600 + minutes * 60 + seconds)
+    VStack(spacing: 8) {
+      HStack(spacing: 4) {
+        wheel("hr", "Hours", $hours, 0..<24, .hours)
+        wheel("min", "Minutes", $minutes, 0..<60, .minutes)
+        wheel("sec", "Seconds", $seconds, 0..<60, .seconds)
+      }
+      Button { model.start("", length) } label: {
+        Text("Start").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity, minHeight: 40).background(.alarm, in: .capsule)
+      }
+      .buttonStyle(.plain).disabled(model.busy || length == 0).opacity(length == 0 ? 0.4 : 1)
     }
+    .defaultFocus($turning, .minutes)
+    .onAppear { turning = .minutes }
+  }
+
+  private func wheel(_ unit: String, _ name: String, _ value: Binding<Int>, _ range: Range<Int>, _ column: Column) -> some View {
+    VStack(spacing: 1) {
+      Text(unit).font(.system(size: 13, weight: .medium)).foregroundStyle(turning == column ? Color.alarm : .secondary)
+      Picker(name, selection: value) {
+        ForEach(range, id: \.self) { n in
+          Text(column == .hours ? "\(n)" : String(format: "%02d", n)).font(.system(size: 28)).monospacedDigit()
+        }
+      }
+      .pickerStyle(.wheel).labelsHidden().focused($turning, equals: column)
+    }
+    .opacity(turning == column || value.wrappedValue > 0 ? 1 : 0.6)
   }
 }
 
-/// Turn the crown for the minutes. Once round is an hour.
-struct Dial: View {
-  @Environment(WatchModel.self) private var model
-  @State private var minutes = 25.0
-  var start: (TimeInterval) -> Void
+/// Covers the screen from the tap until the phone has set the timer, which can take seconds, and then says it has.
+struct Starting: View {
+  var start: WatchModel.Start
 
   var body: some View {
-    let whole = max(1, Int(minutes.rounded()))
     VStack(spacing: 6) {
-      ZStack {
-        Circle().stroke(.alarm.opacity(0.2), lineWidth: 10)
-        Circle().trim(from: 0, to: whole % 60 == 0 ? 1 : Double(whole % 60) / 60)
-          .stroke(.alarm, style: .init(lineWidth: 10, lineCap: .round)).rotationEffect(.degrees(-90))
-        VStack(spacing: -4) {
-          Text(whole < 60 ? "\(whole)" : "\(whole / 60):\(String(format: "%02d", whole % 60))")
-            .font(.system(size: 42, weight: .light)).monospacedDigit()
-          Text(whole < 60 ? "min" : "hr").font(.caption).foregroundStyle(.secondary)
-        }
+      if start.begun {
+        Image(systemName: "checkmark.circle.fill").font(.system(size: 44)).foregroundStyle(.alarm)
+      } else {
+        ProgressView().tint(.alarm).frame(height: 44)
       }
-      .padding(5)
-      .focusable()
-      .digitalCrownRotation($minutes, from: 1, through: 300, by: 1, sensitivity: .medium, isHapticFeedbackEnabled: true)
-      .accessibilityElement().accessibilityLabel("Length").accessibilityValue(WatchTime.short(Double(whole) * 60))
-      .accessibilityAdjustableAction { minutes = min(300, max(1, minutes + ($0 == .increment ? 1 : -1))) }
-      Button { start(Double(whole) * 60) } label: {
-        Text("Start").font(.headline).foregroundStyle(.black).frame(maxWidth: 110, minHeight: 38).background(.alarm, in: .capsule)
-      }
-      .buttonStyle(.plain).disabled(model.busy)
+      Text(WatchTime.clock(start.seconds)).font(.system(size: 40, weight: .light)).monospacedDigit().minimumScaleFactor(0.6)
+      if !start.title.isEmpty { Text(start.title) }
+      Text(start.begun ? "Started" : "Starting…").font(.headline).foregroundStyle(start.begun ? Color.alarm : .secondary)
     }
+    .lineLimit(1).frame(maxWidth: .infinity, maxHeight: .infinity).background(.black).ignoresSafeArea()
+    .accessibilityElement(children: .combine)
   }
 }
