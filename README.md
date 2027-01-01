@@ -35,6 +35,14 @@ push) and it fetches the timers itself; the same change's push wakes the phone a
 it asks the server every half hour. While the watch app is open it asks the phone every ten seconds, or the server if the
 phone doesn't answer.
 
+## Siri
+
+`app/Timers/SiriTimer.swift`. On iOS 27 "set a 1 hour timer for the chicken" reaches `CreateTimerIntent`, if Siri picks this
+app over Clock. Apple's request holds only a length and a label, so `SiriWords.swift` looks for "household" (everyone sees it,
+only mine rings) and "for everyone" (it rings for everyone) in the label and takes them out. Whether Siri leaves those words
+there is up to Siri. "Start a household timer in All the Timers" and "Start a timer for everyone in All the Timers" don't
+depend on that: Siri asks for the length and the name.
+
 ## Android
 
 `android/app` is the phone and tablet app, `android/wear` the watch app and complication, and `android/shared` what both
