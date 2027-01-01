@@ -98,7 +98,7 @@ struct Face: View {
   var body: some View {
     switch family {
     case .accessoryInline:
-      if let item = entry.item { Label { remaining(item) } icon: { Image(systemName: "timer") } } else { Label("Timers", systemImage: "timer") }
+      if let item = entry.item { Label { remaining(item) } icon: { Image(.mark) } } else { Label("Timers", image: .mark) }
     case .accessoryRectangular:
       if let item = entry.item {
         VStack(alignment: .leading, spacing: 0) {
@@ -107,9 +107,12 @@ struct Face: View {
           bar(item)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-      } else { Label("No timers", systemImage: "timer").font(.headline) }
+      } else { HStack(spacing: 6) {
+          mark(22)
+          Text("No timers").font(.headline)
+        } }
     case .accessoryCorner:
-      Image(systemName: "timer").font(.title2).widgetAccentable()
+      mark(26)
         .widgetLabel { if let item = entry.item { remaining(item) } else { Text("Timers") } }
     default:
       if let item = entry.item {
@@ -124,10 +127,15 @@ struct Face: View {
       } else {
         ZStack {
           AccessoryWidgetBackground()
-          Image(systemName: "timer").font(.title2).widgetAccentable()
+          mark(28)
         }
       }
     }
+  }
+
+  /// The app's logo, in whatever color the watch face gives it.
+  private func mark(_ size: CGFloat) -> some View {
+    Image(.mark).resizable().scaledToFit().frame(width: size, height: size).foregroundStyle(orange).widgetAccentable().accessibilityHidden(true)
   }
 
   private let orange = Color(red: 1, green: 0.624, blue: 0.04)

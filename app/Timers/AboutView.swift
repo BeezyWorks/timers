@@ -18,7 +18,7 @@ struct AboutView: View {
       .listRowBackground(Color.clear)
       Section {
         Link("Help", destination: Server.timers.appending(path: "about"))
-        Link("Email us", destination: URL(string: "mailto:mattaniah@beezyworks.com?subject=Sync%20Timers%20\(version)")!)
+        Link("Email us", destination: URL(string: "mailto:mattaniah@beezyworks.com?subject=All%20the%20Timers%20\(version)")!)
         Link("Privacy policy", destination: Server.timers.appending(path: "privacy"))
       } footer: {
         Text("Made by BeezyWorks.")
