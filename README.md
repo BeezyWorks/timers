@@ -142,7 +142,8 @@ App Store links: `https://timers.baderech.app/privacy` for the policy and `/abou
 
 ## The test app
 
-`ios/` and `worker/` answer four questions on real phones. 3 and 4 passed on 2026-12-22 (iOS 27.3, phone locked): a
+`ios/` and `worker/` answer four questions on real phones. 1 passed on 2027-01-01, with the released app: Siri used it with
+and without the app's name in the request. 3 and 4 passed on 2026-12-22 (iOS 27.3, phone locked): a
 push set the alarm in about a second, and another stopped it while it rang.
 
 1. Does "Hey Siri, set a 5 minute timer" reach this app instead of Clock?
