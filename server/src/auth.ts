@@ -72,7 +72,7 @@ export function signedInPage(): Response {
   const nonce = crypto.randomUUID()
   return new Response(
     `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>All the Timers</title><style nonce="${nonce}">:root{color-scheme:light dark}body{font:17px/1.5 system-ui;margin:18vh auto;text-align:center}</style>
+<title>Hour House</title><style nonce="${nonce}">:root{color-scheme:light dark}body{font:17px/1.5 system-ui;margin:18vh auto;text-align:center}</style>
 <p id="m">Signing in…</p><script nonce="${nonce}">
 const code = new URLSearchParams(location.hash.slice(1)).get('ott'), state = new URLSearchParams(location.search).get('state')
 history.replaceState(null, '', '/signed-in')

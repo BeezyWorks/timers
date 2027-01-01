@@ -200,7 +200,7 @@ final class TimerStore {
     guard !set || isOffline || problem != nil else { return }
     let note = UNMutableNotificationContent()
     note.title = name ?? "Timer"
-    note.body = problem ?? (isOffline ? "No signal, so this timer may not ring here. Open All the Timers to check." : "That timer is already over.")
+    note.body = problem ?? (isOffline ? "No signal, so this timer may not ring here. Open Hour House to check." : "That timer is already over.")
     note.sound = vibrateOnly ? .init(named: .init(AlarmBook.silence)) : .default
     problem = nil
     try? await UNUserNotificationCenter.current().add(.init(identifier: UUID().uuidString, content: note, trigger: nil))
@@ -477,7 +477,7 @@ final class TimerStore {
     print("alarm not set:", error)
     problem = alarmsAllowed
       ? "iOS didn’t set that alarm, so it won’t ring here. (\(error.localizedDescription))"
-      : "All the Timers isn’t allowed to set alarms, so it won’t ring here. Turn on Alarms for All the Timers in Settings."
+      : "Hour House isn’t allowed to set alarms, so it won’t ring here. Turn on Alarms for Hour House in Settings."
   }
 
   /// Waits until this phone's alarms are as last asked.

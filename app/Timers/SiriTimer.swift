@@ -57,7 +57,7 @@ struct CreateTimerIntent {
   }
 }
 
-/// "Hey Siri, start a household timer in All the Timers". Siri asks for the rest: a phrase can't hold a length or a name.
+/// "Hey Siri, start a household timer in Hour House". Siri asks for the rest: a phrase can't hold a length or a name.
 struct StartHouseholdTimer: AppIntent {
   static let title: LocalizedStringResource = "Start a household timer"
   static let description = IntentDescription("Starts a timer everyone in your household can see. It can ring for everyone too.")
@@ -77,7 +77,7 @@ struct StartHouseholdTimer: AppIntent {
   @MainActor
   func perform() async throws -> some IntentResult & ProvidesDialog {
     let store = TimerStore.shared
-    guard store.isSignedIn else { throw Problem(message: "Sign in to All the Timers first, so your household can see your timers.") }
+    guard store.isSignedIn else { throw Problem(message: "Sign in to Hour House first, so your household can see your timers.") }
     let words = SiriWords(name)
     let everyone = ringsForEveryone || words.who == .everyone
     let timer = try await store.startFromSiri(label: words.label, seconds: length.converted(to: .seconds).value, who: everyone ? .everyone : .household)

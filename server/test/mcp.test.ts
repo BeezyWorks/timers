@@ -43,7 +43,7 @@ it('sends an app without a good token to sign in', async () => {
 })
 
 it('introduces itself and lists its tools', async () => {
-  expect(await rpc('ari', 'initialize', { protocolVersion: '2025-06-18' })).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { title: 'All the Timers' } })
+  expect(await rpc('ari', 'initialize', { protocolVersion: '2025-06-18' })).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { title: 'Hour House' } })
   const { tools } = await rpc('ari', 'tools/list')
   expect(tools.map((t: any) => [t.name, t.annotations.readOnlyHint])).toEqual([['get_timers', true], ['start_timers', false], ['start_pomodoro', false], ['change_timer', false]])
   expect(tools[1].inputSchema.properties.timers.items.required).toEqual(['minutes'])
@@ -76,7 +76,7 @@ it('cannot see private timers, or bring back someone who is gone', async () => {
   const [{ id }] = (await use('dina', 'start_timers', { timers: [{ name: 'Surprise', minutes: 60 }] })).data.started
   expect((await use('ari', 'get_timers')).data.timers).toEqual([])
   expect((await use('ari', 'change_timer', { id, action: 'pause' })).error).toBe(true)
-  expect(await use('stranger', 'start_timers', { timers: [{ minutes: 5 }] })).toMatchObject({ error: true, text: expect.stringContaining('hasn’t used All the Timers') })
+  expect(await use('stranger', 'start_timers', { timers: [{ minutes: 5 }] })).toMatchObject({ error: true, text: expect.stringContaining('hasn’t used Hour House') })
   expect(await e.DB.prepare("SELECT 1 FROM members WHERE user_id = 'stranger'").first()).toBe(null)
 })
 

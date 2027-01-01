@@ -72,7 +72,7 @@ fun Household(back: () -> Unit, go: (String) -> Unit) {
       if (sent == null) Tap("Invite someone", R.drawable.ic_person_add) { run { invite = Account.newInvite() } }
       else {
         val share = shares()
-        Tap("Send the invite", R.drawable.ic_share) { share("Join my household in All the Timers. This link works once, for a week.\n${sent.url}") }
+        Tap("Send the invite", R.drawable.ic_share) { share("Join my household in Hour House. This link works once, for a week.\n${sent.url}") }
         SelectionContainer { Line("Or read out this code", sent.code) }
       }
     }
@@ -112,7 +112,7 @@ fun Household(back: () -> Unit, go: (String) -> Unit) {
 
   if (asking == "leave") Ask("Leave this household?", "You’ll stop getting their timers. You’ll need a new invite to come back.", "Leave", { asking = null }) { run { Account.leaveHousehold() } }
   if (asking == "delete") Ask("Delete your account?",
-    "This deletes your Baderech account, for every Baderech app, and everything All the Timers keeps about you. Timers you started end for everyone else. It can’t be undone.",
+    "This deletes your Baderech account, for every Baderech app, and everything Hour House keeps about you. Timers you started end for everyone else. It can’t be undone.",
     "Delete account", { asking = null }) { run { Account.delete() } }
 }
 
@@ -186,14 +186,14 @@ fun About(back: () -> Unit) {
   Page("About", back) {
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
       Mark(72.dp)
-      Text("All the Timers", style = MaterialTheme.typography.headlineSmall)
+      Text("Hour House", style = MaterialTheme.typography.headlineSmall)
       Text("Version ${BuildConfig.VERSION_NAME}", color = MaterialTheme.colorScheme.onSurfaceVariant)
       Text("Named timers for a whole household. They ring as real alarms, even on silent.", textAlign = TextAlign.Center)
     }
     Group("Made by BeezyWorks.") {
       fun open(link: String) { runCatching { web.openUri(link) } }
       Tap("Help") { open("${Net.timers}/about") }
-      Tap("Email us") { open("mailto:mattaniah@beezyworks.com?subject=All%20the%20Timers%20${BuildConfig.VERSION_NAME}") }
+      Tap("Email us") { open("mailto:mattaniah@beezyworks.com?subject=Hour%20House%20${BuildConfig.VERSION_NAME}") }
       Tap("Privacy policy") { open("${Net.timers}/privacy") }
     }
   }

@@ -12,7 +12,7 @@ import { appName, challenge, readToken } from './oauth'
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 const BIGGEST = 256 * 1024
 
-const INSTRUCTIONS = `You control the signed-in person's timers in All the Timers. A timer rings as a real alarm on their phones and tablets, and for anyone in their household they choose.
+const INSTRUCTIONS = `You control the signed-in person's timers in Hour House. A timer rings as a real alarm on their phones and tablets, and for anyone in their household they choose.
 Rules:
 1. When they ask for a timer, start it straight away without asking for confirmation: waiting makes it late. Never start one they didn't ask for. If they only mention a time ("bake for 20 minutes"), offer.
 2. For several at once, such as the steps of a recipe that start now, use one start_timers call. Every timer starts now; there is no way to start one later.
@@ -30,7 +30,7 @@ const tool = <T extends z.ZodType>(t: Omit<Tool, 'input' | 'run'> & { input: T; 
 
 /** What to say about where a timer rings, since the person can't see it from a chat. */
 const where = (phones: string[]) => (phones.length ? `Rings on: ${phones.join(', ')}.`
-  : 'Nothing will ring for this person: they aren’t signed in to All the Timers on a phone or tablet. Tell them.')
+  : 'Nothing will ring for this person: they aren’t signed in to Hour House on a phone or tablet. Tell them.')
 const named = (t: { name: string; totalSeconds: number }) => t.name || `${Math.round(t.totalSeconds / 6) / 10} min timer`
 
 const TOOLS: Tool[] = [
@@ -112,7 +112,7 @@ async function callTool(env: Env, who: { user: string; client: string }, { id, p
   try {
     await countRequest(env, who.user)
     const me = await callerOf(env, who.user)
-    if (!me) return answer('This person hasn’t used All the Timers yet, so nothing would ring. Tell them to get the app, or open timers.baderech.app, and sign in with the same account first. Nothing changed.', { isError: true })
+    if (!me) return answer('This person hasn’t used Hour House yet, so nothing would ring. Tell them to get the app, or open timers.baderech.app, and sign in with the same account first. Nothing changed.', { isError: true })
     const { text, data } = await found.run(env, me, sourceName(await appName(env, who.client)), args.data)
     return answer(`${text}\n\n${JSON.stringify(data)}`, { structuredContent: data, isError: false })
   } catch (e) {
@@ -132,7 +132,7 @@ async function handle(env: Env, who: { user: string; client: string }, message: 
     case 'initialize': return result({
       protocolVersion: PROTOCOLS.includes(rpc.params?.protocolVersion) ? rpc.params.protocolVersion : PROTOCOLS[0],
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: 'all-the-timers', title: 'All the Timers', version: '1.0.0', icons: [{ src: `${env.PUBLIC_URL}/icon.png`, mimeType: 'image/png' }] },
+      serverInfo: { name: 'hour-house', title: 'Hour House', version: '1.0.0', icons: [{ src: `${env.PUBLIC_URL}/icon.png`, mimeType: 'image/png' }] },
       instructions: INSTRUCTIONS,
     })
     case 'ping': return result({})

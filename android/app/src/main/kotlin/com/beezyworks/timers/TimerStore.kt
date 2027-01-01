@@ -179,7 +179,7 @@ object TimerStore {
     if (!yes) return
     val set = timer(id)?.let { it.rings && !it.isOver() } ?: false
     if (set && !isOffline && problem == null) return
-    Notes.people(newId(), name ?: "Timer", problem ?: if (isOffline) "No signal, so this timer may not ring here. Open All the Timers to check." else "That timer is already over.")
+    Notes.people(newId(), name ?: "Timer", problem ?: if (isOffline) "No signal, so this timer may not ring here. Open Hour House to check." else "That timer is already over.")
     problem = null
   }
 
@@ -421,7 +421,7 @@ object TimerStore {
       try { work() } catch (e: AlarmBook.Refused) {
         Log.w("Timers", "alarm not set", e)
         // A timer that can't ring must never look like one that will.
-        if (!quietly) problem = "All the Timers isn’t allowed to set alarms, so it won’t ring here. Turn on Alarms & reminders for All the Timers in Settings."
+        if (!quietly) problem = "Hour House isn’t allowed to set alarms, so it won’t ring here. Turn on Alarms & reminders for Hour House in Settings."
       }
     }
   }

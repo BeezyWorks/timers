@@ -54,7 +54,7 @@ object Push {
 
     val was = AlarmBook.entry(t.id)?.state
     val done = try { AlarmBook.apply(wish, t.seq) } catch (e: AlarmBook.Refused) {
-      return Notes.people(t.id, title, "$body. This phone couldn’t set the alarm. Open All the Timers to allow alarms.", t.endsAt)
+      return Notes.people(t.id, title, "$body. This phone couldn’t set the alarm. Open Hour House to allow alarms.", t.endsAt)
     }
     // An older push than what this phone knows.
     if (!done) return

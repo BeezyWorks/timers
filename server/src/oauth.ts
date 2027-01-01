@@ -68,7 +68,7 @@ export const resourceMetadata = (env: Env) => Response.json({
 /** Sends the app to sign in, or to ask for the permission it lacks. */
 export function challenge(env: Env, why: 'missing' | 'invalid_token' | 'insufficient_scope'): Response {
   const parts = [why !== 'missing' && `error="${why}"`, `scope="${SCOPE}"`, `resource_metadata="${env.PUBLIC_URL}/.well-known/oauth-protected-resource/mcp"`]
-  return Response.json({ error: why === 'missing' ? 'unauthorized' : why, error_description: 'Sign in to use All the Timers.' }, {
+  return Response.json({ error: why === 'missing' ? 'unauthorized' : why, error_description: 'Sign in to use Hour House.' }, {
     status: why === 'insufficient_scope' ? 403 : 401, headers: { 'www-authenticate': `Bearer ${parts.filter(Boolean).join(', ')}` },
   })
 }

@@ -1,4 +1,7 @@
-# All the Timers
+# Hour House
+
+In the App Store it is "Hour House: Shared Timers", because another developer account holds the plain name. Everywhere else
+it is "Hour House". Siri also takes "Our House", which sounds the same (`INAlternativeAppNames` in `app/Config/Info.plist`).
 
 Shared, named timers for one household. They ring as real alarms on iPhone, iPad and
 Android, through silent and Focus.
@@ -40,7 +43,7 @@ phone doesn't answer.
 `app/Timers/SiriTimer.swift`. On iOS 27 "set a 1 hour timer for the chicken" reaches `CreateTimerIntent`, if Siri picks this
 app over Clock. Apple's request holds only a length and a label, so `SiriWords.swift` looks for "household" (everyone sees it,
 only mine rings) and "for everyone" (it rings for everyone) in the label and takes them out. Whether Siri leaves those words
-there is up to Siri. "Start a household timer in All the Timers" and "Start a timer for everyone in All the Timers" don't
+there is up to Siri. "Start a household timer in Hour House" and "Start a timer for everyone in Hour House" don't
 depend on that: Siri asks for the length and the name.
 
 ## Android
@@ -162,7 +165,7 @@ push set the alarm in about a second, and another stopped it while it rang.
 ## Other apps
 
 One server, on Cloudflare; no self-hosting for now. Tavshil creates, changes and cancels timers as the signed-in
-person; each is a normal timer they can push or share. When both apps are on a phone, only All the Timers rings.
+person; each is a normal timer they can push or share. When both apps are on a phone, only Hour House rings.
 
 Tavshil's Worker calls `TavshilTimers` (`server/src/tavshil.ts`) over a service binding, which nothing else can reach.
 It sees only timers made in Tavshil, and only for people with this app on a phone. Its binding names that class, so
